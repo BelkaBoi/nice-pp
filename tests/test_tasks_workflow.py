@@ -244,7 +244,7 @@ def test_redeem_codes_uses_input_text_in_child_session_without_touching_clipboar
 def test_close_game_child_session_calls_agent_close_windows():
     """ChildSession 宿主模式下关闭游戏必须经由子会话代理 RPC，不操作宿主机窗口。"""
     task = CloseGameTask.__new__(CloseGameTask)
-    task.config = {"关闭方式": "正常关闭，超时强退（推荐）", "等待正常退出(秒)": 2}
+    task.config = {"Close Method": "Graceful close, force kill on timeout (Recommended)", "Graceful Wait (sec)": 2}
     task.log_info = MagicMock()
     task.info_set = MagicMock()
     task.loop = lambda **kwargs: iter([None])
@@ -269,7 +269,7 @@ def test_close_game_child_session_calls_agent_close_windows():
 def test_close_game_desktop_refuses_non_target_window():
     """桌面模式下若句柄类名或标题不是《星布谷地》，必须安全拒绝关闭，绝不发 WM_CLOSE。"""
     task = CloseGameTask.__new__(CloseGameTask)
-    task.config = {"关闭方式": "正常关闭，超时强退（推荐）", "等待正常退出(秒)": 2}
+    task.config = {"Close Method": "Graceful close, force kill on timeout (Recommended)", "Graceful Wait (sec)": 2}
     task.log_info = MagicMock()
     task.info_set = MagicMock()
     task._device_manager = lambda: SimpleNamespace(uses_child_session=lambda: False)
@@ -304,12 +304,12 @@ def test_resident_assist_metadata_and_auto_dialog_yield():
     assert len(ASSIST_ITEMS) == 11
     keys = [item.key for item in ASSIST_ITEMS]
     assert len(set(keys)) == 11
-    assert "自动对话" in keys
-    assert "自动提竿" in keys
+    assert "Auto-Dialogue" in keys
+    assert "Auto-Reel Fishing" in keys
 
     fake_resident = ResidentAssistTask.__new__(ResidentAssistTask)
     fake_resident._enabled = True
-    fake_resident.config = {"自动对话": True}
+    fake_resident.config = {"Auto-Dialogue": True}
 
     legacy = AutoDialogTask.__new__(AutoDialogTask)
     legacy._executor = SimpleNamespace(trigger_tasks=[fake_resident])

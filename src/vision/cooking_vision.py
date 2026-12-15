@@ -79,6 +79,42 @@ REWARD_TITLE_GOLD_MIN_RATIO = 0.08
 SHOWCASE_LEAVES_CC_THRESHOLD = 0.76
 SHOWCASE_LEAVES_MIN_STD = 6.0
 
+SKIP_OCR_KEYWORDS = ("跳过", "Skip")
+REWARD_TITLE_OCR_KEYWORDS = (
+    "获得物品",
+    "恭喜获得",
+    "Item Obtained",
+    "Obtained Item",
+    "Reward Obtained",
+    "Obtained",
+    "Reward",
+)
+REWARD_CONTINUE_OCR_KEYWORDS = (
+    "点击屏幕继续",
+    "点击空白处继续",
+    "点击任意位置继续",
+    "点击继续",
+    "Click to continue",
+    "Tap to continue",
+    "Click anywhere to continue",
+    "Tap anywhere to continue",
+    "Click the screen to continue",
+    "Tap the screen to continue",
+    "Continue",
+)
+COOK_BUTTON_OCR_KEYWORDS = ("开始烹饪", "Start Cooking", "Cook")
+HQ_OCR_KEYWORDS = (
+    "高品质",
+    "是否确认",
+    "本次烹饪",
+    "high-quality",
+    "high quality",
+    "use high-quality",
+    "are you sure",
+    "confirm",
+)
+HQ_CANCEL_OCR_KEYWORDS = ("取消", "Cancel")
+
 
 @dataclass(frozen=True)
 class CookingHit:
@@ -256,7 +292,47 @@ class CookingVision:
         _, max_val, _, max_loc = cv2.minMaxLoc(res)
         return (float(max_val), int(max_loc[0]), int(max_loc[1]))
 
-    def detect_skip(self, frame: np.ndarray | None) -> CookingHit | None:
+    @staticmethod
+    def _ocr_roi_hit(
+        runtime: object | None,
+        frame: np.ndarray,
+        roi: tuple[int, int, int, int],
+        keywords: tuple[str, ...],
+    ) -> tuple[tuple[int, int, int, int], str] | None:
+        ocr_fn = getattr(runtime, "ocr", None) if runtime is not None else None
+        if not callable(ocr_fn):
+            return None
+        rx, ry, rw, rh = roi
+        for hit in ocr_fn(roi=roi, frame=frame) or ():
+            text = str(getattr(hit, "text", "") or "")
+            low = text.casefold()
+            if not any(kw.casefold() in low for kw in keywords):
+                continue
+            box = getattr(hit, "box", None)
+            if isinstance(box, (tuple, list)) and len(box) == 4:
+                return (int(box[0]), int(box[1]), int(box[2]), int(box[3])), text
+            return (rx, ry, rw, rh), text
+        return None
+
+    def detect_skip(self, frame: np.ndarray | None, runtime: object | None = None) -> CookingHit | None:
+        if frame is None or frame.ndim != 3:
+            return None
+        hit = self._detect_skip_template(frame)
+        if hit is not None:
+            return hit
+        found = self._ocr_roi_hit(runtime, frame, SKIP_ROI, SKIP_OCR_KEYWORDS)
+        if found is None:
+            return None
+        box, _ = found
+        return CookingHit(
+            kind="skip",
+            click_point=(box[0] + box[2] // 2, box[1] + box[3] // 2),
+            primary_score=0.8,
+            secondary_score=0.8,
+            box=box,
+        )
+
+    def _detect_skip_template(self, frame: np.ndarray | None) -> CookingHit | None:
         if not self.skip_ready or frame is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = SKIP_ROI
@@ -353,44 +429,58 @@ class CookingVision:
                             return (min(sc_i, sc_j), (est_x, est_y, tw, th))
         return None
 
-    def detect_reward_title(self, frame: np.ndarray | None) -> float | None:
-        if self._title_gray is None or frame is None or frame.ndim != 3:
+    def detect_reward_title(self, frame: np.ndarray | None, runtime: object | None = None) -> float | None:
+        if frame is None or frame.ndim != 3:
             return None
         tx0, ty0, tw, th = REWARD_TITLE_ROI
         if frame.shape[0] < ty0 + th or frame.shape[1] < tx0 + tw:
             return None
-        title_match = self._match_reward_title(frame[ty0 : ty0 + th, tx0 : tx0 + tw])
-        return title_match[0] if title_match is not None else None
+        if self._title_gray is not None:
+            title_match = self._match_reward_title(frame[ty0 : ty0 + th, tx0 : tx0 + tw])
+            if title_match is not None:
+                return title_match[0]
+        if self._ocr_roi_hit(runtime, frame, REWARD_TITLE_ROI, REWARD_TITLE_OCR_KEYWORDS) is not None:
+            return 1.0
+        return None
 
-    def detect_reward(self, frame: np.ndarray | None) -> CookingHit | None:
-        if not self.reward_ready or frame is None or frame.ndim != 3:
+    def detect_reward(self, frame: np.ndarray | None, runtime: object | None = None) -> CookingHit | None:
+        if frame is None or frame.ndim != 3:
             return None
         cx0, cy0, cw, ch = REWARD_CONTINUE_ROI
         tx0, ty0, tw, th = REWARD_TITLE_ROI
         if frame.shape[0] < max(cy0 + ch, ty0 + th) or frame.shape[1] < max(cx0 + cw, tx0 + tw):
             return None
-        assert self._continue_gray is not None
-
-        cont_gray = cv2.cvtColor(frame[cy0 : cy0 + ch, cx0 : cx0 + cw], cv2.COLOR_BGR2GRAY)
-        cont_cc, lx, ly = self._safe_match_max(cont_gray, self._continue_gray)
-        if cont_cc < REWARD_CONTINUE_CC_THRESHOLD:
+        if self.reward_ready and self._continue_gray is not None:
+            cont_gray = cv2.cvtColor(frame[cy0 : cy0 + ch, cx0 : cx0 + cw], cv2.COLOR_BGR2GRAY)
+            cont_cc, lx, ly = self._safe_match_max(cont_gray, self._continue_gray)
+            if cont_cc >= REWARD_CONTINUE_CC_THRESHOLD:
+                title_bgr = frame[ty0 : ty0 + th, tx0 : tx0 + tw]
+                title_match = self._match_reward_title(title_bgr)
+                if title_match is not None:
+                    title_cc, _ = title_match
+                    tpl_h, tpl_w = self._continue_gray.shape[:2]
+                    abs_cx = cx0 + lx
+                    abs_cy = cy0 + ly
+                    return CookingHit(
+                        kind="reward",
+                        click_point=(int(abs_cx + tpl_w // 2), int(abs_cy + tpl_h // 2)),
+                        primary_score=title_cc,
+                        secondary_score=cont_cc,
+                        box=(abs_cx, abs_cy, tpl_w, tpl_h),
+                    )
+        cont_hit = self._ocr_roi_hit(runtime, frame, REWARD_CONTINUE_ROI, REWARD_CONTINUE_OCR_KEYWORDS)
+        if cont_hit is None:
             return None
-
-        title_bgr = frame[ty0 : ty0 + th, tx0 : tx0 + tw]
-        title_match = self._match_reward_title(title_bgr)
-        if title_match is None:
+        title_hit = self._ocr_roi_hit(runtime, frame, REWARD_TITLE_ROI, REWARD_TITLE_OCR_KEYWORDS)
+        if title_hit is None:
             return None
-        title_cc, _ = title_match
-
-        tpl_h, tpl_w = self._continue_gray.shape[:2]
-        abs_cx = cx0 + lx
-        abs_cy = cy0 + ly
+        box, _ = cont_hit
         return CookingHit(
             kind="reward",
-            click_point=(int(abs_cx + tpl_w // 2), int(abs_cy + tpl_h // 2)),
-            primary_score=title_cc,
-            secondary_score=cont_cc,
-            box=(abs_cx, abs_cy, tpl_w, tpl_h),
+            click_point=(box[0] + box[2] // 2, box[1] + box[3] // 2),
+            primary_score=0.8,
+            secondary_score=0.8,
+            box=box,
         )
 
     def detect_showcase(self, frame: np.ndarray | None) -> CookingHit | None:
@@ -426,36 +516,57 @@ class CookingVision:
         *,
         allow_reward: bool = True,
         allow_showcase: bool = True,
+        runtime: object | None = None,
     ) -> CookingHit | None:
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
-        hit = self.detect_skip(frame)
+        hit = self.detect_skip(frame, runtime=runtime)
         if hit is not None:
             return hit
         if allow_reward:
-            hit = self.detect_reward(frame)
+            hit = self.detect_reward(frame, runtime=runtime)
             if hit is not None:
                 return hit
         if allow_showcase:
             return self.detect_showcase(frame)
         return None
 
-    def detect_cook_button(self, frame: np.ndarray | None) -> CookStartButton | None:
-        if self._start_btn_gray is None or frame is None or frame.ndim != 3:
+    def detect_cook_button(self, frame: np.ndarray | None, runtime: object | None = None) -> CookStartButton | None:
+        if frame is None or frame.ndim != 3:
             return None
         rx, ry, rw, rh = COOK_START_BTN_ROI
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
             return None
-
-        crop_bgr = frame[ry : ry + rh, rx : rx + rw]
-        crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
-        cc, lx, ly = self._safe_match_max(crop_gray, self._start_btn_gray)
-        if cc < COOK_START_CC_THRESHOLD:
+        if self._start_btn_gray is not None:
+            crop_bgr = frame[ry : ry + rh, rx : rx + rw]
+            crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
+            cc, lx, ly = self._safe_match_max(crop_gray, self._start_btn_gray)
+            if cc >= COOK_START_CC_THRESHOLD:
+                th, tw = self._start_btn_gray.shape[:2]
+                patch_bgr = crop_bgr[ly : ly + th, lx : lx + tw]
+                hsv = cv2.cvtColor(patch_bgr, cv2.COLOR_BGR2HSV)
+                yellow = (
+                    (hsv[:, :, 0] >= 15)
+                    & (hsv[:, :, 0] <= 32)
+                    & (hsv[:, :, 1] >= 100)
+                    & (hsv[:, :, 2] >= 190)
+                )
+                yellow_ratio = float(yellow.mean())
+                abs_x = rx + lx
+                abs_y = ry + ly
+                return CookStartButton(
+                    click_point=(int(abs_x + tw // 2), int(abs_y + th // 2)),
+                    box=(abs_x, abs_y, tw, th),
+                    score=cc,
+                    yellow_ratio=yellow_ratio,
+                    enabled=yellow_ratio >= COOK_START_YELLOW_MIN_RATIO,
+                )
+        found = self._ocr_roi_hit(runtime, frame, COOK_START_BTN_ROI, COOK_BUTTON_OCR_KEYWORDS)
+        if found is None:
             return None
-
-        th, tw = self._start_btn_gray.shape[:2]
-        patch_bgr = crop_bgr[ly : ly + th, lx : lx + tw]
-        hsv = cv2.cvtColor(patch_bgr, cv2.COLOR_BGR2HSV)
+        hit_box, _ = found
+        crop_bgr = frame[ry : ry + rh, rx : rx + rw]
+        hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
         yellow = (
             (hsv[:, :, 0] >= 15)
             & (hsv[:, :, 0] <= 32)
@@ -463,12 +574,10 @@ class CookingVision:
             & (hsv[:, :, 2] >= 190)
         )
         yellow_ratio = float(yellow.mean())
-        abs_x = rx + lx
-        abs_y = ry + ly
         return CookStartButton(
-            click_point=(int(abs_x + tw // 2), int(abs_y + th // 2)),
-            box=(abs_x, abs_y, tw, th),
-            score=cc,
+            click_point=(hit_box[0] + hit_box[2] // 2, hit_box[1] + hit_box[3] // 2),
+            box=(rx, ry, rw, rh),
+            score=0.8,
             yellow_ratio=yellow_ratio,
             enabled=yellow_ratio >= COOK_START_YELLOW_MIN_RATIO,
         )
@@ -637,6 +746,7 @@ class CookingVision:
         frame: np.ndarray | None,
         *,
         allow_structural_fallback: bool = False,
+        runtime: object | None = None,
     ) -> HighQualityWarningHit | None:
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
@@ -657,10 +767,20 @@ class CookingVision:
                 cth, ctw = self._hq_cancel_gray.shape[:2]
                 cancel_point = (int(cx + lx + ctw // 2), int(cy + ly + cth // 2))
 
+        title_ocr = self._ocr_roi_hit(runtime, frame, HQ_TITLE_ROI, HQ_OCR_KEYWORDS) is not None
+        cancel_ocr = self._ocr_roi_hit(runtime, frame, HQ_CANCEL_ROI, HQ_CANCEL_OCR_KEYWORDS)
+        if cancel_ocr is not None:
+            cbox, _ = cancel_ocr
+            cancel_point = (cbox[0] + cbox[2] // 2, cbox[1] + cbox[3] // 2)
+            cancel_cc = max(cancel_cc, 0.8)
+        if title_ocr:
+            title_cc = max(title_cc, 0.8)
+
         structural = self._match_hq_modal_structure(frame)
         matched = (
             (title_cc >= HQ_TITLE_CC_THRESHOLD and cancel_cc >= HQ_CANCEL_CC_THRESHOLD)
             or (structural and (title_cc >= HQ_STRUCTURAL_TITLE_CC or cancel_cc >= HQ_STRUCTURAL_CANCEL_CC))
+            or (title_ocr and cancel_ocr is not None)
             or (allow_structural_fallback and structural)
         )
         if not matched:
@@ -691,8 +811,10 @@ class CookingSkipController:
         stage2_bg_cooldown: float = 0.25,
         reward_cooldown: float = 0.40,
         max_reward_presses: int = 5,
+        runtime: object | None = None,
     ) -> None:
         self._vision = vision
+        self._runtime = runtime
         self.require_menu_gate = bool(require_menu_gate)
         self.cook_menu_arm_window = float(cook_menu_arm_window)
         self.post_skip_window = float(post_skip_window)
@@ -759,13 +881,13 @@ class CookingSkipController:
             self._cook_menu_armed_until = 0.0
 
         if check_menu_guards:
-            if self._vision.detect_cook_button(frame) is not None:
+            if self._vision.detect_cook_button(frame, runtime=self._runtime) is not None:
                 was_active = self.phase != "idle"
                 self._disarm_sequence()
                 self.arm_from_cook_menu(now)
                 return CookingStepDecision("none", "done" if was_active else "cook_menu")
             if (self.phase != "idle" or self._cook_menu_armed_until > 0.0) and (
-                self._vision.detect_high_quality_warning(frame) is not None
+                self._vision.detect_high_quality_warning(frame, runtime=self._runtime) is not None
             ):
                 was_active = self.phase != "idle"
                 self._disarm_sequence()
@@ -773,7 +895,7 @@ class CookingSkipController:
                 return CookingStepDecision("none", "done" if was_active else "cook_menu")
 
         if self.phase != "idle" or self.is_menu_armed(now):
-            skip_hit = self._vision.detect_skip(frame)
+            skip_hit = self._vision.detect_skip(frame, runtime=self._runtime)
             if skip_hit is not None:
                 return CookingStepDecision(
                     "esc",
@@ -785,7 +907,7 @@ class CookingSkipController:
 
         if self.phase == "idle":
             if allow_standalone_reward and self.is_menu_armed(now):
-                rew_hit = self._vision.detect_reward(frame)
+                rew_hit = self._vision.detect_reward(frame, runtime=self._runtime)
                 if rew_hit is not None:
                     return CookingStepDecision(
                         "esc",
@@ -800,7 +922,7 @@ class CookingSkipController:
             self._disarm_sequence()
             return CookingStepDecision("none", "done")
 
-        rew_hit = self._vision.detect_reward(frame)
+        rew_hit = self._vision.detect_reward(frame, runtime=self._runtime)
         if rew_hit is not None:
             if self.phase == "reward_closing" and self._reward_presses >= self.max_reward_presses:
                 self._disarm_sequence()
@@ -820,7 +942,7 @@ class CookingSkipController:
                 return CookingStepDecision("none", "done")
             return CookingStepDecision("none", "reward_closing")
 
-        title_score = self._vision.detect_reward_title(frame)
+        title_score = self._vision.detect_reward_title(frame, runtime=self._runtime)
         if title_score is not None:
             if self._reward_fade_since is None:
                 self._reward_fade_since = now

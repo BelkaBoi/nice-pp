@@ -16,11 +16,11 @@ PETIT_GOLD = QColor("#D99B16")
 PETIT_RADIANT = QColor("#EC4899")
 
 MODE_LABELS: dict[str, str] = {
-    "all": "全部模式",
-    "coastal": "海岸巡逻",
-    "bazaar_bridge": "街市绕桥",
-    "spot": "定点钓鱼",
-    "assist": "常驻提竿",
+    "all": "All Modes",
+    "coastal": "Coastal Patrol",
+    "bazaar_bridge": "Bazaar Bridge",
+    "spot": "Spot Fishing",
+    "assist": "Resident Reeling",
 }
 
 MODE_COLORS: dict[str, QColor] = {

@@ -11,11 +11,11 @@ from src.runtime.pp_runtime import PPRuntime
 from src.runtime.task_clock import bind_task_clock
 from src.tasks.BasePPTask import BasePPTask
 
-GROUP_LIFE = "生活与寻路"
+GROUP_LIFE = "Life & Navigation"
 
-NAV_MODE_BAZAAR = "前往星空街市（找艾莎莎尼传送）"
-NAV_MODE_AISASHANI = "仅寻路找到艾莎莎尼"
-NAV_MODE_CUSTOM = "寻路找指定友邻"
+NAV_MODE_BAZAAR = "Go to Galactic Bazaar (via Elsasani)"
+NAV_MODE_AISASHANI = "Navigate to Elsasani only"
+NAV_MODE_CUSTOM = "Navigate to custom Neighbor"
 
 
 class AutoNavigateTask(BasePPTask):
@@ -23,60 +23,60 @@ class AutoNavigateTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "自动寻路"
-        self.description = "利用地图「寻找友邻」青色信标 3D 视觉闭环寻路，支持自动前往星空街市或寻找任意友邻"
+        self.name = "Auto-Navigate"
+        self.description = "Closed-loop 3D visual navigation using the map's cyan Find Neighbor beacon; supports traveling to the Galactic Bazaar or any Neighbor"
         self.group_name = GROUP_LIFE
         self.group_icon = FluentIcon.GLOBE
         self.icon = FluentIcon.SEND
         self.default_config.update(
             {
-                "寻路目标": NAV_MODE_BAZAAR,
-                "指定友邻名称": "艾莎莎尼",
-                "寻路超时(秒)": 70,
+                "Navigation Target": NAV_MODE_BAZAAR,
+                "Custom Neighbor Name": "Elsasani",
+                "Navigation Timeout (sec)": 70,
             }
         )
         self.config_description.update(
             {
-                "寻路目标": "选择自动前往星空街市、仅找艾莎莎尼，或按下方输入框寻找指定友邻",
-                "指定友邻名称": "仅在「寻路找指定友邻」模式下生效，例如：艾莎莎尼、格连、云果、幻雪",
-                "寻路超时(秒)": "单次寻路最长等待时间（秒）",
+                "Navigation Target": "Choose automatic travel to the Galactic Bazaar, navigate to Elsasani only, or find the custom Neighbor entered below",
+                "Custom Neighbor Name": "Only used in Navigate to custom Neighbor mode; enter the exact Neighbor name shown in the game client (English or Chinese)",
+                "Navigation Timeout (sec)": "Maximum wait time for a single navigation run (seconds)",
             }
         )
-        self.config_type["寻路目标"] = {
+        self.config_type["Navigation Target"] = {
             "type": "drop_down",
             "options": [NAV_MODE_BAZAAR, NAV_MODE_AISASHANI, NAV_MODE_CUSTOM],
         }
-        self.config_type["指定友邻名称"] = {"type": "line_edit"}
+        self.config_type["Custom Neighbor Name"] = {"type": "line_edit"}
 
     def run(self) -> bool:
-        mode = str(self.config.get("寻路目标") or NAV_MODE_BAZAAR)
-        custom_npc = str(self.config.get("指定友邻名称") or "").strip() or "艾莎莎尼"
-        timeout_s = max(20.0, float(self.config.get("寻路超时(秒)") or 70))
+        mode = str(self.config.get("Navigation Target") or NAV_MODE_BAZAAR)
+        custom_npc = str(self.config.get("Custom Neighbor Name") or "").strip() or "Elsasani"
+        timeout_s = max(20.0, float(self.config.get("Navigation Timeout (sec)") or 70))
 
         with bind_task_clock(self):
             runtime = PPRuntime(self, allow_background=True)
             try:
                 if mode == NAV_MODE_BAZAAR:
-                    self.info_set("目标", "星空街市")
+                    self.info_set("Target", "Galactic Bazaar")
                     ok = travel_to_bazaar(runtime, timeout_s=timeout_s)
-                    self.info_set("结果", "已到达星空街市" if ok else "未到达")
+                    self.info_set("Result", "Arrived at Galactic Bazaar" if ok else "Not reached")
                     return ok
 
-                target_name = "艾莎莎尼" if mode == NAV_MODE_AISASHANI else custom_npc
-                self.info_set("目标", target_name)
-                runtime.log(f"开始自动寻路寻找友邻「{target_name}」……")
-                if not start_map_tracking(runtime, target_name, category="友邻"):
-                    self.info_set("结果", "地图追踪失败")
+                target_name = "Elsasani" if mode == NAV_MODE_AISASHANI else custom_npc
+                self.info_set("Target", target_name)
+                runtime.log(f"Starting auto-navigation to Neighbor '{target_name}'...")
+                if not start_map_tracking(runtime, target_name, category="Neighbors"):
+                    self.info_set("Result", "Map tracking failed")
                     return False
 
                 nav = BeaconNavigator(runtime)
                 ok = nav.navigate_to(target_name, timeout_s=timeout_s)
                 if ok:
-                    runtime.log(f"【自动寻路】已到达「{target_name}」身边。")
-                    self.info_set("结果", f"已到达 {target_name}")
+                    runtime.log(f"[Auto-Navigate] Arrived at '{target_name}'.")
+                    self.info_set("Result", f"Arrived at {target_name}")
                 else:
-                    runtime.log(f"【自动寻路】未能在限时内到达「{target_name}」，请检查周边地形。")
-                    self.info_set("结果", "寻路超时")
+                    runtime.log(f"[Auto-Navigate] Could not reach '{target_name}' within the time limit; check nearby terrain.")
+                    self.info_set("Result", "Navigation timed out")
                 return ok
             finally:
                 runtime.release()

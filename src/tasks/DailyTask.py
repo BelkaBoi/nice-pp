@@ -23,11 +23,11 @@ from src.tasks.ClaimTasks import (
 
 # 步骤名 -> 方法名（执行顺序）
 DAILY_STEPS: dict[str, str] = {
-    "飞件箱": "claim_mail",
-    "活动签到": "claim_events",
-    "络米足迹": "claim_loomi_footprints",
-    "万象收藏": "claim_collection",
-    "星空街市交游": "claim_bazaar_social",
+    "Mailbox": "claim_mail",
+    "Event Sign-in": "claim_events",
+    "Loomi Footprints": "claim_loomi_footprints",
+    "Encyclopedia": "claim_collection",
+    "Bazaar Social": "claim_bazaar_social",
 }
 
 
@@ -36,23 +36,23 @@ class DailyTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "一键日常"
-        self.description = "飞件箱、活动签到、络米足迹、万象收藏、星空街市交游与兑换码一站式领取"
+        self.name = "Daily Routine"
+        self.description = "One-stop claims for Mailbox, Event Check-in, Loomi Footprints, Encyclopedia, Bazaar Social, and gift codes"
         self.group_name = GROUP_DAILY
         self.group_icon = FluentIcon.CALENDAR
         self.icon = FluentIcon.CALENDAR
         self.default_config.update({name: True for name in DAILY_STEPS})
-        self.default_config["领完后删除已读飞件"] = False
-        self.default_config["使用内置公测兑换码"] = False
-        self.default_config["兑换码"] = ""
+        self.default_config["Delete Read Mail After Claiming"] = False
+        self.default_config["Use Built-in Launch Gift Codes"] = False
+        self.default_config["Gift Codes"] = ""
         self.config_description.update(
             {
-                "领完后删除已读飞件": "领取飞件箱附件后自动清理已读飞件（默认关闭）",
-                "使用内置公测兑换码": "自动尝试内置公测兑换码（已兑换记录会自动跳过）",
-                "兑换码": "自定义补充兑换码，每行一个或逗号分隔，留空跳过",
+                "Delete Read Mail After Claiming": "Automatically clean read mail after claiming attachments (off by default)",
+                "Use Built-in Launch Gift Codes": "Automatically try built-in launch gift codes (already redeemed codes are skipped)",
+                "Gift Codes": "Extra custom gift codes, one per line or comma separated; leave empty to skip",
             }
         )
-        self.config_type["兑换码"] = {"type": "text_edit"}
+        self.config_type["Gift Codes"] = {"type": "text_edit"}
         self._runtime: PPRuntime | None = None
 
     def _get_runtime(self) -> PPRuntime:
@@ -71,21 +71,21 @@ class DailyTask(BasePPTask):
                         break
                     if not self.config.get(step):
                         continue
-                    self.info_set("当前步骤", step)
+                    self.info_set("Current Step", step)
                     ok = bool(getattr(self, method)())
                     (done if ok else skipped).append(step)
 
-                use_builtin = bool(self.config.get("使用内置公测兑换码", False))
+                use_builtin = bool(self.config.get("Use Built-in Launch Gift Codes", False))
                 if not self._runtime.stopped and (use_builtin or self.redeem_codes()):
-                    self.info_set("当前步骤", "兑换码")
+                    self.info_set("Current Step", "Gift Codes")
                     self.redeem()
 
                 if not self._runtime.stopped and (done or use_builtin or self.redeem_codes()):
                     returned = _return_to_main_hud(self._runtime)
-                    self.info_set("返回大世界", "已确认" if returned else "未确认")
-                self.info_set("完成", "、".join(done) or "无")
-                self.info_set("跳过", "、".join(skipped) or "无")
-                self.log_info(f"日常结束：完成 {len(done)} 项，跳过 {len(skipped)} 项", notify=True)
+                    self.info_set("Return to World", "Confirmed" if returned else "Not Confirmed")
+                self.info_set("Done", ", ".join(done) or "None")
+                self.info_set("Skipped", ", ".join(skipped) or "None")
+                self.log_info(f"Daily routine finished: completed {len(done)} items, skipped {len(skipped)} items", notify=True)
             finally:
                 if self._runtime is not None:
                     self._runtime.release()
@@ -93,13 +93,13 @@ class DailyTask(BasePPTask):
 
     def redeem_codes(self) -> list[str]:
         """把兑换码文本框拆成列表，去空行与重复项。"""
-        raw = str(self.config.get("兑换码") or "")
+        raw = str(self.config.get("Gift Codes") or "")
         return parse_redeem_codes(raw)
 
     def claim_mail(self) -> bool:
         return run_claim_mail(
             self._get_runtime(),
-            delete_read=bool(self.config.get("领完后删除已读飞件", False)),
+            delete_read=bool(self.config.get("Delete Read Mail After Claiming", False)),
         )
 
     def claim_events(self) -> bool:
@@ -117,6 +117,6 @@ class DailyTask(BasePPTask):
     def redeem(self) -> bool:
         return run_redeem_codes(
             self._get_runtime(),
-            use_builtin=bool(self.config.get("使用内置公测兑换码", False)),
-            custom_codes_raw=str(self.config.get("兑换码") or ""),
+            use_builtin=bool(self.config.get("Use Built-in Launch Gift Codes", False)),
+            custom_codes_raw=str(self.config.get("Gift Codes") or ""),
         )

@@ -16,99 +16,99 @@ version = "0.1.0"
 
 GAME_EXE = "PetitPlanet.exe"
 GAME_HWND_CLASS = "UnityWndClass"
-REPO_URL = "https://github.com/os233/ok-pp"
+REPO_URL = "https://github.com/BelkaBoi/nice-pp"
 
 game_key_option = ConfigOption(
-    "游戏按键",
+    "Game Keys",
     {
         # 原有键名保持稳定以兼容历史用户配置
-        "交互": "f",
-        "翻越": "space",
-        "背包": "e",
-        "地图": "m",
-        "络米足迹": "l",
-        "活动中心": "f2",
-        "便携餐食": "z",
-        "快速收起工具": "r",
-        "工具环": "tab",
-        "手机": "esc",
+        "Interact": "f",
+        "Vault": "space",
+        "Backpack": "e",
+        "Map": "m",
+        "Loomi Footprints": "l",
+        "Event Center": "f2",
+        "Portable Food": "z",
+        "Quick Stow Tool": "r",
+        "Tool Ring": "tab",
+        "Phone": "esc",
         # 补充《星布谷地》官方固定 PC 快捷键
-        "星湾": "x",
-        "相机": "c",
-        "备忘录": "j",
-        "表情动作": "q",
-        "生活指南": "g",
-        "星海唤舟": "f3",
-        "显示鼠标": "alt",
-        "慢走": "lctrl",
-        "前进": "w",
-        "向左": "a",
-        "后退": "s",
-        "向右": "d",
-        "冲刺": "lshift",
-        "主动作": "left",
-        "聊天": "enter",
+        "Star Bay": "x",
+        "Camera": "c",
+        "Memo": "j",
+        "Emote": "q",
+        "Life Guide": "g",
+        "Starsea Voyage": "f3",
+        "Show Cursor": "alt",
+        "Slow Walk": "lctrl",
+        "Forward": "w",
+        "Left": "a",
+        "Backward": "s",
+        "Right": "d",
+        "Sprint": "lshift",
+        "Primary Action": "left",
+        "Chat": "enter",
     },
-    description="和游戏「设置 → 控制」保持一致，改过键位的话这里也要改",
+    description="Keep these in sync with the game's Settings -> Controls; update them too if you changed keybinds",
 )
 
 assist_filter_option = ConfigOption(
-    "常驻辅助策略",
+    "Resident Assist Policy",
     {
-        "自动对话推进键": "跟随交互键（默认 F）",
-        "自动对话选项策略": "自动选第一项（推荐）",
-        "避开友邻与功能菜单": True,
-        "对话选项排除关键词": "",
-        "常规拾取（[F] 拾取）": True,
-        "成熟作物采摘（[F] 采摘）": False,
-        "雪球拾取（[F] 拾取雪球）": False,
-        "拾取补充白名单": "",
-        "拾取排除黑名单": "",
+        "Auto-Dialogue Advance Key": "Follow Interact Key (Default F)",
+        "Auto-Dialogue Choice Strategy": "Auto-select first option (Recommended)",
+        "Avoid Neighbor & Function Menus": True,
+        "Dialogue Choice Exclusion Keywords": "",
+        "Standard Pickup ([F] Pick up)": True,
+        "Harvest Mature Crops ([F] Harvest)": False,
+        "Pick Up Snowballs ([F] Pick Up Snowball)": False,
+        "Auto-Pickup Extra Trigger Keywords (Whitelist)": "",
+        "Auto-Pickup Exclusion Keywords (Blacklist)": "",
     },
-    description="控制常驻辅助中「自动对话」和「自动拾取」的推进键、选项保护与白/黑名单规则",
+    description="Controls the Auto-Dialogue and Auto-Pickup advance key, choice protection, and allow/block lists for Resident Assist",
     config_description={
-        "自动对话推进键": "自动对话翻页使用的按键；默认跟随游戏交互键（F），也可指定鼠标左键或空格",
-        "自动对话选项策略": "遇到分支选项时的处理方式：自动选第一项、仅选唯一选项或直接暂停",
-        "避开友邻与功能菜单": "开启后遇到送礼、换装、商店、传送、进食确认等菜单自动暂停等待手动操作",
-        "对话选项排除关键词": "自定义对话选项黑名单（逗号/顿号/空格分隔），命中任意词即暂停自动点击",
-        "常规拾取（[F] 拾取）": "自动拾取地面掉落物（不误点雪球或交谈）",
-        "成熟作物采摘（[F] 采摘）": "靠近成熟作物出现「采摘」时自动按 F 采收",
-        "雪球拾取（[F] 拾取雪球）": "雪地出现「拾取雪球」时自动拾取（默认关闭避免装满背包）",
-        "拾取补充白名单": "需要额外自动按 F 交互的提示词（逗号/空格分隔，支持子串匹配）",
-        "拾取排除黑名单": "绝不自动交互的提示词（优先级高于白名单）",
+        "Auto-Dialogue Advance Key": "Key used to advance Auto-Dialogue; follows the game Interact key (F) by default, or choose Left Mouse Button or Space",
+        "Auto-Dialogue Choice Strategy": "How to handle branch choices: auto-select first option, only single option, or pause",
+        "Avoid Neighbor & Function Menus": "When enabled, pauses on gift, outfit, shop, teleport, and food confirmation menus for manual selection",
+        "Dialogue Choice Exclusion Keywords": "Custom dialogue choice blacklist (comma/slash/space separated); pauses auto-clicking when any keyword matches",
+        "Standard Pickup ([F] Pick up)": "Automatically picks up ground drops without clicking snowballs or starting conversations",
+        "Harvest Mature Crops ([F] Harvest)": "Presses F to harvest mature crops when the Harvest prompt appears",
+        "Pick Up Snowballs ([F] Pick Up Snowball)": "Automatically picks up snowballs when the Pick Up Snowball prompt appears (off by default to avoid filling the backpack)",
+        "Auto-Pickup Extra Trigger Keywords (Whitelist)": "Extra prompt keywords that should trigger Interact (comma/space separated, substring match supported)",
+        "Auto-Pickup Exclusion Keywords (Blacklist)": "Prompt keywords that must never trigger automatic interaction (takes priority over the whitelist)",
     },
     config_type={
-        "自动对话推进键": {
+        "Auto-Dialogue Advance Key": {
             "type": "drop_down",
-            "options": ["跟随交互键（默认 F）", "鼠标左键", "空格（Space）", "F"],
+            "options": ["Follow Interact Key (Default F)", "Left Mouse Button", "Space", "F"],
         },
-        "自动对话选项策略": {
+        "Auto-Dialogue Choice Strategy": {
             "type": "drop_down",
-            "options": ["自动选第一项（推荐）", "仅自动选唯一选项", "遇到选项暂停"],
+            "options": ["Auto-select first option (Recommended)", "Auto-select only when a single option appears", "Pause when choices appear"],
         },
-        "对话选项排除关键词": {"type": "line_edit"},
-        "拾取补充白名单": {"type": "line_edit"},
-        "拾取排除黑名单": {"type": "line_edit"},
+        "Dialogue Choice Exclusion Keywords": {"type": "line_edit"},
+        "Auto-Pickup Extra Trigger Keywords (Whitelist)": {"type": "line_edit"},
+        "Auto-Pickup Exclusion Keywords (Blacklist)": {"type": "line_edit"},
     },
 )
 
 launch_option = ConfigOption(
-    "启动方式",
+    "Launch Mode",
     {
-        "启动模式": "自动识别",
-        "Google Play 协议": DEFAULT_GOOGLE_PLAY_URI,
-        "等待启动超时(秒)": 180,
+        "Launch Mode": "Auto Detect",
+        "Google Play URI": DEFAULT_GOOGLE_PLAY_URI,
+        "Launch Wait Timeout (sec)": 180,
     },
-    description="控制启动游戏时是否经 Google Play Games 与星布谷地官方启动器拉起客户端",
+    description="Controls whether the game is launched through Google Play Games and the Petit Planet official launcher",
     config_description={
-        "启动模式": "自动识别会只读检测游戏渠道：Google Play 渠道走协议唤起启动器，否则优先官方启动器",
-        "Google Play 协议": "Google Play Games on PC 启动协议地址（通常无需修改）",
-        "等待启动超时(秒)": "等待启动器就绪与游戏窗口出现的超时上限（更新期间自动顺延）",
+        "Launch Mode": "Auto Detect reads the game channel: Google Play uses the URI to wake its launcher; otherwise the official launcher is preferred",
+        "Google Play URI": "Google Play Games on PC launch URI (usually no changes needed)",
+        "Launch Wait Timeout (sec)": "Maximum wait for the launcher and game window (extended automatically during updates)",
     },
     config_type={
-        "启动模式": {
+        "Launch Mode": {
             "type": "drop_down",
-            "options": ["自动识别", "Google Play 启动器", "官方启动器", "直接启动客户端"],
+            "options": ["Auto Detect", "Google Play Launcher", "Official Launcher", "Launch Client Directly"],
         },
     },
 )
@@ -122,7 +122,7 @@ config = {
     "custom_tasks": True,
     "config_folder": "configs",
     "screenshots_folder": "screenshots",
-    "gui_title": "ok-pp",
+    "gui_title": "nice-pp",
     "game_name": "Petit Planet",
     "gui_icon": "icons/icon.png",
     "log_file": "logs/ok-pp.log",
@@ -154,7 +154,7 @@ config = {
     # 启用 ok-script 原生 Windows ChildSession 隔离后台运行（Pro/Enterprise/Education 可选）
     "child_session": {
         "resolution": (1920, 1080),
-        "nick": "《星布谷地》(Child Session)",
+        "nick": "Petit Planet (Child Session)",
     },
     "window_size": {
         "width": 1200,
@@ -182,14 +182,14 @@ config = {
         }
     },
     "about": (
-        "<p style='color:red;'><strong>本软件免费开源，仅供个人学习与自动化研究使用，禁止商用。</strong></p>"
-        "<p>仅通过画面识别与标准键鼠消息交互，不读内存、不改游戏文件、不注入进程。</p>"
+        "<p style='color:red;'><strong>This software is free and open source, for personal learning and automation research only; commercial use is prohibited.</strong></p>"
+        "<p>It interacts only through screen recognition and standard mouse/keyboard messages; it does not read memory, modify game files, or inject into processes.</p>"
     ),
     "task_category_colors": {
-        "游戏启停": "#2E8558",
-        "日常领奖": "#D4942A",
-        "自动钓鱼": "#2A8C94",
-        "生活与寻路": "#6D5BD0",
+        "Game Control": "#2E8558",
+        "Daily Claims": "#D4942A",
+        "Auto Fishing": "#2A8C94",
+        "Life & Navigation": "#6D5BD0",
     },
     "custom_tabs": [
         ["src.gui.quick_assist_tab", "QuickAssistTab"],

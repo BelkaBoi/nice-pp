@@ -30,10 +30,10 @@ MAX_SESSIONS_PER_DAY = 200
 VALID_MODES = ("spot", "coastal", "bazaar_bridge", "assist")
 
 MODE_LABELS: dict[str, str] = {
-    "spot": "定点钓鱼",
-    "coastal": "海岸巡逻",
-    "bazaar_bridge": "街市绕桥",
-    "assist": "常驻提竿",
+    "spot": "Spot Fishing",
+    "coastal": "Coastal Patrol",
+    "bazaar_bridge": "Bazaar Bridge",
+    "assist": "Resident Reeling",
 }
 
 

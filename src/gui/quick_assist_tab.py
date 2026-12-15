@@ -45,12 +45,12 @@ from src.tasks.FishingTask import FishingTask
 from src.tasks.ResidentAssistTask import ASSIST_GROUPS, ASSIST_ITEMS, AssistItemSpec, ResidentAssistTask
 
 _QUICK_TASK_CARDS: tuple[tuple[type, str, str], ...] = (
-    (DailyTask, "一键日常", "飞件箱 / 活动签到 / 足迹 / 万象收藏 / 街市交游"),
-    (FishingTask, "定点自动钓鱼", "当前水边自动抛竿瞄准鱼影与红线防断"),
-    (CoastalFishingTask, "海岸巡逻钓鱼", "最俯视 2D 循岸巡逻 + ONNX 识鱼 + 绕码头"),
-    (BazaarBridgeFishingTask, "街市绕桥钓鱼", "星空街市拱桥四点位循环 + 抢鱼回避"),
-    (AutoCookTask, "安全自动做菜", "双层保护严防消耗紫/金高品质食材"),
-    (AutoNavigateTask, "自动寻路", "青色信标 3D 寻路找艾莎莎尼或任意友邻"),
+    (DailyTask, "Daily Routine", "Mailbox / Event check-in / Footprints / Encyclopedia / Bazaar social"),
+    (FishingTask, "Spot Auto-Fishing", "Auto-cast at fish shadows from the current waterside with red-line anti-snap"),
+    (CoastalFishingTask, "Coastal Patrol Fishing", "Top-down 2D coastal patrol + ONNX fish detection + pier bypass"),
+    (BazaarBridgeFishingTask, "Bazaar Bridge Fishing", "Galactic Bazaar bridge four-corner loop + competition avoidance"),
+    (AutoCookTask, "Safe Auto-Cooking", "Dual protection prevents consuming purple/gold high-quality ingredients"),
+    (AutoNavigateTask, "Auto-Navigate", "Follow the cyan beacon in 3D to Elsasani or any Neighbor"),
 )
 
 
@@ -126,7 +126,7 @@ class QuickAssistTab(CustomTab):
 
     @property
     def name(self) -> str:
-        return "快捷辅助"
+        return "Quick Assist"
 
     @property
     def add_after_default_tabs(self) -> bool:
@@ -161,9 +161,9 @@ class QuickAssistTab(CustomTab):
         header_row.setSpacing(10)
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        self.page_title = Label("星布谷地 · 快捷辅助", "title", self)
+        self.page_title = Label("Petit Planet · Quick Assist", "title", self)
         self.page_subtitle = Label(
-            "06:00 日切与格连菜市提醒 · 11 项常驻辅助集中开关 · 常用后台任务一键直达",
+            "06:00 daily reset & Gelin market reminders · 11 Resident Assist toggles · One-click common tasks",
             "caption",
             self,
         )
@@ -171,15 +171,15 @@ class QuickAssistTab(CustomTab):
         title_box.addWidget(self.page_subtitle)
         header_row.addLayout(title_box, 1)
 
-        self.mode_pill = Pill("三模式后台就绪", "neutral", self)
+        self.mode_pill = Pill("Three background modes ready", "neutral", self)
         header_row.addWidget(self.mode_pill, 0, Qt.AlignmentFlag.AlignVCenter)
         self.addLayout(header_row)
 
         kpi_grid = QGridLayout()
         kpi_grid.setSpacing(12)
-        self.kpi_day = _KpiCard("当前游戏日（06:00 日切）", "green", self)
-        self.kpi_market = _KpiCard("格连菜市 · 实时时段", "amber", self)
-        self.kpi_today_fish = _KpiCard("今日渔获概览", "green", self)
+        self.kpi_day = _KpiCard("Current Game Day (06:00 reset)", "green", self)
+        self.kpi_market = _KpiCard("Gelin Market · Current Period", "amber", self)
+        self.kpi_today_fish = _KpiCard("Today's Catches Overview", "green", self)
         kpi_grid.addWidget(self.kpi_day, 0, 0)
         kpi_grid.addWidget(self.kpi_market, 0, 1)
         kpi_grid.addWidget(self.kpi_today_fish, 0, 2)
@@ -195,9 +195,9 @@ class QuickAssistTab(CustomTab):
         top_bar.setSpacing(10)
         top_title_col = QVBoxLayout()
         top_title_col.setSpacing(2)
-        self.assist_title = Label("常驻辅助总控（11 项）", "strong", self.assist_card)
+        self.assist_title = Label("Resident Assist Master Control (11 Items)", "strong", self.assist_card)
         self.assist_desc = Label(
-            "启用总开关后自动在后台监听画面并按勾选子项触发；对话、提竿、节奏、做菜与界面领奖均支持后台运行",
+            "Enable the master switch to monitor the screen in the background and trigger checked helpers; dialogue, reeling, rhythm, cooking, and UI claims support background mode",
             "caption",
             self.assist_card,
         )
@@ -206,7 +206,7 @@ class QuickAssistTab(CustomTab):
         top_title_col.addWidget(self.assist_desc)
         top_bar.addLayout(top_title_col, 1)
 
-        self.enabled_count_pill = Pill("已勾选 1/11", "neutral", self.assist_card)
+        self.enabled_count_pill = Pill("Checked 1/11", "neutral", self.assist_card)
         self.master_switch = Switch(checked=False, parent=self.assist_card)
         self.master_switch.toggled.connect(self._on_master_toggled)
         top_bar.addWidget(self.enabled_count_pill, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -236,8 +236,8 @@ class QuickAssistTab(CustomTab):
             grp_hdr.addWidget(grp_badge)
             grp_hdr.addStretch(1)
 
-            btn_all_on = Button("本组全开", variant="subtle", size="small", parent=grp_frame)
-            btn_all_off = Button("本组全关", variant="subtle", size="small", parent=grp_frame)
+            btn_all_on = Button("Enable Group", variant="subtle", size="small", parent=grp_frame)
+            btn_all_off = Button("Disable Group", variant="subtle", size="small", parent=grp_frame)
             btn_all_on.clicked.connect(lambda _=False, g=group_name: self.set_group_enabled(g, True))
             btn_all_off.clicked.connect(lambda _=False, g=group_name: self.set_group_enabled(g, False))
             grp_hdr.addWidget(btn_all_on)
@@ -255,8 +255,8 @@ class QuickAssistTab(CustomTab):
         footer = QHBoxLayout()
         footer.setSpacing(8)
         footer.addStretch(1)
-        self.btn_reset_default = Button("恢复默认", variant="secondary", parent=self.assist_card)
-        self.btn_disable_all = Button("全部关闭", variant="secondary", parent=self.assist_card)
+        self.btn_reset_default = Button("Restore Defaults", variant="secondary", parent=self.assist_card)
+        self.btn_disable_all = Button("Disable All", variant="secondary", parent=self.assist_card)
         self.btn_reset_default.clicked.connect(self.reset_assist_defaults)
         self.btn_disable_all.clicked.connect(self.disable_all_assists)
         footer.addWidget(self.btn_reset_default)
@@ -270,9 +270,9 @@ class QuickAssistTab(CustomTab):
         quick_lay = QVBoxLayout(self.quick_card)
         quick_lay.setContentsMargins(16, 14, 16, 16)
         quick_lay.setSpacing(10)
-        quick_lay.addWidget(Label("常用任务快捷启动", "strong", self.quick_card))
+        quick_lay.addWidget(Label("Quick Task Launch", "strong", self.quick_card))
         quick_lay.addWidget(
-            Label("以下按钮直接联动任务页与执行器；需要调整详细参数时请前往左侧「任务」页签", "caption", self.quick_card)
+            Label("Buttons below control the Tasks page and executor directly; adjust detailed options in the Tasks tab on the left", "caption", self.quick_card)
         )
 
         quick_grid = QGridLayout()
@@ -289,7 +289,7 @@ class QuickAssistTab(CustomTab):
             t_hdr = QHBoxLayout()
             t_hdr.setSpacing(6)
             t_hdr.addWidget(Label(title, "strong", tile))
-            st_pill = Pill("待命", "neutral", tile)
+            st_pill = Pill("Standby", "neutral", tile)
             t_hdr.addWidget(st_pill)
             t_hdr.addStretch(1)
             text_col.addLayout(t_hdr)
@@ -298,7 +298,7 @@ class QuickAssistTab(CustomTab):
             text_col.addWidget(desc_lbl)
             t_lay.addLayout(text_col, 1)
 
-            btn = Button("启动", variant="primary", parent=tile)
+            btn = Button("Start", variant="primary", parent=tile)
             btn.setFixedWidth(74)
             btn.clicked.connect(lambda _=False, cls=task_cls: self._toggle_quick_task(cls))
             t_lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -321,7 +321,7 @@ class QuickAssistTab(CustomTab):
         title_row.setSpacing(6)
         title_row.addWidget(Label(spec.title, "strong", tile))
         if spec.bg_capable:
-            bg_pill = Pill("后台可用", "success", tile)
+            bg_pill = Pill("Background OK", "success", tile)
             title_row.addWidget(bg_pill)
         title_row.addStretch(1)
         text_col.addLayout(title_row)
@@ -437,7 +437,7 @@ class QuickAssistTab(CustomTab):
             pill = self._group_badges[group_name]
             pill.setText(f"{on_count}/{len(specs)}")
         master_on = self.master_switch.isChecked()
-        state_prefix = "运行中" if master_on else "已勾选"
+        state_prefix = "Running" if master_on else "Checked"
         self.enabled_count_pill.setText(f"{state_prefix} {total_on}/{len(ASSIST_ITEMS)}")
         self._last_preview_sig = None
         self._rebuild_preview_chips()
@@ -456,7 +456,7 @@ class QuickAssistTab(CustomTab):
 
         accent = brand_green()
         if not active_specs:
-            empty = QLabel("当前未勾选任何常驻辅助项", self.preview_container)
+            empty = QLabel("No Resident Assist items selected", self.preview_container)
             empty.setStyleSheet(f"color: {theme.color('text_tertiary').name()}; font-size: 12px;")
             self.preview_flow.addWidget(empty)
             self._preview_chips.append(empty)
@@ -488,21 +488,21 @@ class QuickAssistTab(CustomTab):
         for task_cls, btn, pill in self._quick_buttons:
             task = self._find_task(task_cls)
             active = _is_task_active(task)
-            btn.setText("停止" if active else "启动")
-            pill.setText("运行中" if active else "待命")
+            btn.setText("Stop" if active else "Start")
+            pill.setText("Running" if active else "Standby")
 
     def _refresh_dynamic_state(self) -> None:
         day_str = server_day_key()
         reset_rem = format_countdown(seconds_until_daily_reset())
-        self.kpi_day.set_values(day_str, f"距次日 06:00 日切还有 {reset_rem}")
+        self.kpi_day.set_values(day_str, f"Time until next 06:00 reset: {reset_rem}")
 
         market = get_crop_market_period()
-        next_session_map = {"早市": "午市", "午市": "晚市", "晚市": "次日早市"}
-        next_label = next_session_map.get(market.label, "下时段")
+        next_session_map = {"Morning Market": "Noon Market", "Noon Market": "Evening Market", "Evening Market": "Next Morning Market"}
+        next_label = next_session_map.get(market.label, "next period")
         market_rem = format_countdown(market.remaining_seconds)
         self.kpi_market.set_values(
             market.label,
-            f"距{next_label}（{market.next_time_label}）刷价还有 {market_rem}",
+            f"Next price refresh: {next_label} ({market.next_time_label}) in {market_rem}",
         )
 
         # 今日渔获汇总（按文件 mtime/size 缓存，避免每秒重复读盘）
@@ -522,8 +522,8 @@ class QuickAssistTab(CustomTab):
         today_sessions = int(day_summary.get("sessions") or 0)
         rare_cnt = int(day_summary.get("purple_catches") or 0) + int(day_summary.get("gold_rarity_catches") or 0)
         radiant_cnt = int(day_summary.get("radiant_catches") or 0)
-        sub_fish = f"紫/金 {rare_cnt} 条 · 焕彩 {radiant_cnt} 条 · 共 {today_sessions} 场"
-        self.kpi_today_fish.set_values(f"{today_catches} 条", sub_fish)
+        sub_fish = f"Purple/Gold {rare_cnt} · Radiant {radiant_cnt} · Total {today_sessions} sessions"
+        self.kpi_today_fish.set_values(f"{today_catches} catches", sub_fish)
 
         self._sync_from_task()
         self._refresh_quick_buttons()

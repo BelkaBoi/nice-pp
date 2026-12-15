@@ -19,6 +19,7 @@ import win32ui
 from ok.util.logger import Logger
 
 logger = Logger.get_logger(__name__)
+_ELEVATION_WARNING_LOGGED = False
 
 # Win32 常量
 _DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = ctypes.c_void_p(-4)
@@ -217,7 +218,7 @@ def per_monitor_dpi():
             try:
                 _user32.SetThreadDpiAwarenessContext(prev)
             except OSError as exc:
-                logger.debug(f"恢复线程 DPI 上下文失败: {exc}")
+                logger.debug(f"Failed to restore thread DPI context: {exc}")
 
 
 def is_valid_window(hwnd: int) -> bool:
@@ -518,7 +519,16 @@ def send_window_message(
     err = ctypes.get_last_error()
     if allow_post_fallback and err in (0, _ERROR_TIMEOUT) and is_valid_window(hwnd):
         return bool(_user32.PostMessageW(hwnd, msg, wparam, lparam))
-    logger.warning(f"SendMessageTimeoutW 失败: hwnd={hwnd} msg={msg:#x} err={err}")
+    if err == 5:
+        global _ELEVATION_WARNING_LOGGED
+        if not _ELEVATION_WARNING_LOGGED:
+            _ELEVATION_WARNING_LOGGED = True
+            logger.error(
+                "Access denied (error 5) sending input to the game window. The game is running elevated; "
+                "restart ok-pp as administrator so its mouse and keyboard messages can reach it."
+            )
+        return False
+    logger.warning(f"SendMessageTimeoutW failed: hwnd={hwnd} msg={msg:#x} err={err}")
     return False
 
 
@@ -561,7 +571,7 @@ def unclip_cursor_if_background(hwnd: int, restore_pos: tuple[int, int] | None =
                     _user32.SetCursorPos(int(restore_pos[0]), int(restore_pos[1]))
                 return True
     except (OSError, pywintypes.error) as exc:
-        logger.debug(f"释放后台窗口光标裁剪失败: {exc}")
+        logger.debug(f"Failed to release background window cursor clipping: {exc}")
     return False
 
 
@@ -701,7 +711,7 @@ def find_game_hwnd(
             candidates.append((hwnd == preferred_hwnd, hwnd == fg, area, int(hwnd)))
         except Exception:
             # ctypes 枚举回调不能跨 ABI 抛出异常，保留堆栈后继续枚举其余窗口。
-            logger.exception("枚举游戏窗口失败")
+            logger.exception("Failed to enumerate game windows")
         return True
 
     _user32.EnumWindows(enum_proc_t(_collect), 0)
@@ -735,7 +745,7 @@ def find_render_child_hwnd(
             area = max(0, rc.right - rc.left) * max(0, rc.bottom - rc.top)
             candidates.append((area, int(hwnd)))
         except Exception:
-            logger.exception("枚举渲染子窗口失败")
+            logger.exception("Failed to enumerate render child windows")
         return True
 
     _user32.EnumChildWindows(int(top_hwnd), enum_proc_t(_collect), 0)
@@ -833,26 +843,26 @@ def capture_window_client_bgr(hwnd: int) -> np.ndarray | None:
             img = np.frombuffer(raw, dtype=np.uint8).reshape((height, width, 4))
             return np.ascontiguousarray(img[:, :, :3])
         except (OSError, pywintypes.error, win32ui.error, ValueError) as exc:
-            logger.debug(f"capture_window_client_bgr 失败: hwnd={hwnd}, err={exc}")
+            logger.debug(f"capture_window_client_bgr failed: hwnd={hwnd}, err={exc}")
             return None
         finally:
             if bitmap is not None:
                 try:
                     win32gui.DeleteObject(bitmap.GetHandle())
                 except pywintypes.error as exc:
-                    logger.debug(f"释放截图位图失败: {exc}")
+                    logger.debug(f"Failed to release capture bitmap: {exc}")
             if save_dc is not None:
                 try:
                     save_dc.DeleteDC()
                 except win32ui.error as exc:
-                    logger.debug(f"释放截图兼容 DC 失败: {exc}")
+                    logger.debug(f"Failed to release capture compatible DC: {exc}")
             if mfc_dc is not None:
                 try:
                     mfc_dc.DeleteDC()
                 except win32ui.error as exc:
-                    logger.debug(f"释放截图窗口 DC 失败: {exc}")
+                    logger.debug(f"Failed to release capture window DC: {exc}")
             if hwnd_dc:
                 try:
                     win32gui.ReleaseDC(int(hwnd), hwnd_dc)
                 except pywintypes.error as exc:
-                    logger.debug(f"归还截图窗口 DC 失败: {exc}")
+                    logger.debug(f"Failed to return capture window DC: {exc}")

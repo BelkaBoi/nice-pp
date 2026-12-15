@@ -136,7 +136,7 @@ def _current_user_identity() -> tuple[str, set[str]]:
         sid_obj, _, _ = win32security.LookupAccountName(None, sam_name or username)
         user_sid = str(win32security.ConvertSidToStringSid(sid_obj)).lower()
     except (ImportError, pywintypes.error) as exc:
-        logger.debug(f"读取当前用户 Windows 身份失败，使用环境变量身份: {exc}")
+        logger.debug(f"Failed to read current Windows identity; using environment identity: {exc}")
     return user_sid, names
 
 
@@ -246,7 +246,7 @@ class WindowsLogonTaskStore:
 
             pythoncom.CoUninitialize()
         except (ImportError, pywintypes.com_error) as exc:
-            logger.debug(f"释放计划任务 COM 会话失败: {exc}")
+            logger.debug(f"Failed to release Task Scheduler COM session: {exc}")
 
     @contextmanager
     def session(self) -> Iterator[None]:
@@ -281,7 +281,7 @@ class WindowsLogonTaskStore:
         try:
             return self._run_in_session(_scan)
         except pywintypes.com_error as exc:
-            logger.debug(f"枚举登录计划任务失败（已跳过）: {exc}")
+            logger.debug(f"Failed to enumerate logon scheduled tasks (skipped): {exc}")
             return []
 
     def _collect(self, folder: Any, user_sid: str, account_names: set[str], out: list[str]) -> None:
@@ -297,7 +297,7 @@ class WindowsLogonTaskStore:
                 if is_eligible_logon_task(path, str(task.Xml), user_sid=user_sid, account_names=account_names):
                     out.append(path)
             except pywintypes.com_error as exc:
-                logger.debug(f"读取登录计划任务失败，跳过当前条目: {exc}")
+                logger.debug(f"Failed to read logon scheduled task; skipping entry: {exc}")
                 continue
 
         try:
@@ -310,7 +310,7 @@ class WindowsLogonTaskStore:
                 if not _is_excluded_task_path(child_path + "\\"):
                     self._collect(child, user_sid, account_names, out)
             except pywintypes.com_error as exc:
-                logger.debug(f"读取计划任务子目录失败，跳过当前目录: {exc}")
+                logger.debug(f"Failed to read scheduled task subfolder; skipping folder: {exc}")
                 continue
 
     def is_enabled(self, task_path: str) -> bool | None:
@@ -521,15 +521,15 @@ def restore_pending_startup_guard(
                             _restore_single_backup(entry_key, reg_module=reg_module, task_store=effective_store)
                         reg_module.DeleteKey(root_backup, subkey_name)
                     except OSError as exc:
-                        logger.warning(f"恢复自启守护备份项 {subkey_name} 失败，保留待下次重试: {exc}")
+                        logger.warning(f"Restoring startup guard backup {subkey_name} failed; keeping it for retry next time: {exc}")
                         all_restored = False
                     except pywintypes.com_error as exc:
-                        logger.warning(f"恢复自启守护备份项 {subkey_name} 异常，保留待下次重试: {exc}")
+                        logger.warning(f"Restoring startup guard backup {subkey_name} threw an exception; keeping it for retry next time: {exc}")
                         all_restored = False
         except FileNotFoundError:
             return True
         except OSError as exc:
-            logger.debug(f"读取自启守护备份根键失败: {exc}")
+            logger.debug(f"Failed to read startup guard backup root key: {exc}")
             return False
     return all_restored
 
@@ -589,15 +589,15 @@ class StartupAppsLogonGuard:
                             for path in target_tasks:
                                 self._try_disable_task(path)
                     except pywintypes.com_error as exc:
-                        logger.debug(f"打开计划任务会话失败（已跳过）: {exc}")
+                        logger.debug(f"Failed to open Task Scheduler session (skipped): {exc}")
                 else:
                     for path in target_tasks:
                         self._try_disable_task(path)
 
         if self.applied_overrides or self.disabled_tasks:
             logger.info(
-                f"子会话自启守护已生效: 注册表/启动目录={len(self.applied_overrides)} 项, "
-                f"登录计划任务={len(self.disabled_tasks)} 项 ({self.disabled_tasks})"
+                f"Child session startup guard active: registry/startup folders={len(self.applied_overrides)} entries, "
+                f"logon scheduled tasks={len(self.disabled_tasks)} entries ({self.disabled_tasks})"
             )
 
         atexit.register(self.restore)
@@ -659,7 +659,7 @@ class StartupAppsLogonGuard:
         except OSError as exc:
             if backup_name is not None:
                 self._delete_backup_key(backup_name)
-            logger.debug(f"写入自启覆盖项 {hive_name}\\{item.path}\\{item.name} 失败（已跳过）: {exc}")
+            logger.debug(f"Writing startup override {hive_name}\\{item.path}\\{item.name} failed (skipped): {exc}")
 
     def _try_disable_task(self, task_path: str) -> None:
         backup_name: str | None = None
@@ -675,7 +675,7 @@ class StartupAppsLogonGuard:
             if backup_name is not None:
                 self._delete_backup_key(backup_name)
             self.failed_tasks.append(task_path)
-            logger.debug(f"临时禁用登录计划任务 {task_path} 失败: {exc}")
+            logger.debug(f"Temporarily disabling logon scheduled task {task_path} failed: {exc}")
 
     def restore(self) -> None:
         with self._lock:

@@ -60,23 +60,23 @@ def test_quick_assist_tab_syncs_resident_task_and_today_stats(qapp, tmp_path):
     tab._refresh_dynamic_state()
 
     assert tab.kpi_day.value_lbl.text() == server_day_key()
-    assert tab.kpi_today_fish.value_lbl.text() == "2 条"
-    assert "紫/金 2 条" in tab.kpi_today_fish.sub_lbl.text()
+    assert tab.kpi_today_fish.value_lbl.text() == "2 catches"
+    assert "Purple/Gold 2" in tab.kpi_today_fish.sub_lbl.text()
 
     # 总开关开启 -> 同步到 ResidentAssistTask
     tab.master_switch.setChecked(True)
     assert resident.enabled is True
 
     # 分组全开 -> 探索与互动 4 项全部开启
-    tab.set_group_enabled("探索与互动", True)
+    tab.set_group_enabled("Exploration & Interaction", True)
     for spec in ASSIST_ITEMS:
-        if spec.group == "探索与互动":
+        if spec.group == "Exploration & Interaction":
             assert resident.config[spec.key] is True
 
     # 恢复默认 -> 仅保留默认勾选的自动对话
     tab.reset_assist_defaults()
-    assert resident.config["自动对话"] is True
-    assert resident.config["自动拾取"] is False
+    assert resident.config["Auto-Dialogue"] is True
+    assert resident.config["Auto-Pickup"] is False
 
     # 全部关闭 -> 总开关与 11 项子开关全关
     tab.disable_all_assists()
@@ -103,28 +103,28 @@ def test_fishing_report_tab_renders_daily_and_overview_filters(qapp, tmp_path):
     tab.show()
 
     # 1. 日报全模式汇总
-    assert tab.day_kpi_catches.value_lbl.text() == "4 条"
-    assert tab.day_kpi_rare.value_lbl.text() == "3 条"
-    assert tab.day_kpi_casts.value_lbl.text() == "14 竿"
-    assert tab.day_kpi_duration.value_lbl.text() == "2 场"
+    assert tab.day_kpi_catches.value_lbl.text() == "4 catches"
+    assert tab.day_kpi_rare.value_lbl.text() == "3 catches"
+    assert tab.day_kpi_casts.value_lbl.text() == "14 casts"
+    assert tab.day_kpi_duration.value_lbl.text() == "2 sessions"
 
     # 月历今日格子带钓获数与金星标记
     today_str = server_day_key()
     today_cells = [b for b in tab._cal_cells if b.property("day_key") == today_str]
     assert len(today_cells) == 1
-    assert "4条★" in today_cells[0].text()
+    assert "4★" in today_cells[0].text()
 
     # 按模式筛选为「街市绕桥」
     tab.day_mode_tabs.set_current("bazaar_bridge")
-    assert tab.day_kpi_catches.value_lbl.text() == "1 条"
-    assert tab.day_kpi_duration.value_lbl.text() == "1 场"
+    assert tab.day_kpi_catches.value_lbl.text() == "1 catches"
+    assert tab.day_kpi_duration.value_lbl.text() == "1 sessions"
 
     # 2. 切换至累计总览并测试品质筛选与排序
     tab.view_tabs.set_current("overview")
     assert tab.stack.currentIndex() == 1
-    assert tab.ov_kpi_catches.value_lbl.text() == "4 条"
-    assert tab.ov_kpi_species.value_lbl.text() == "3 种"
-    assert tab.ov_kpi_rare.value_lbl.text() == "3 条"
+    assert tab.ov_kpi_catches.value_lbl.text() == "4 catches"
+    assert tab.ov_kpi_species.value_lbl.text() == "3 species"
+    assert tab.ov_kpi_rare.value_lbl.text() == "3 catches"
 
     tab.rank_filter_tabs.set_current("gold")
     assert len(tab._rank_rows) == 1

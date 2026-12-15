@@ -77,7 +77,8 @@ def test_negative_roi_is_intersected_before_scaling(ocr_task):
 
 def _dialogue_task(monkeypatch):
     task = ResidentAssistTask.__new__(ResidentAssistTask)
-    task.enabled_item_keys = lambda: ["自动对话"]
+    task.enabled_item_keys = lambda: ["Auto-Dialogue"]
+    task._last_dialogue_seen_at = 0.0
     task._dialogue_options = lambda: (None, "first", ())
     task._detector = SimpleNamespace(ready=True, detect=lambda *_a, **_k: DialogueHit("typing", "typing", 1, 1))
     for attr in ("_last_teardrop_sig", "_typing_acted_sig", "_last_choice_sig", "_bg_key_last_sig"):

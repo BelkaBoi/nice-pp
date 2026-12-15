@@ -107,7 +107,7 @@ def _make_bare_launcher_task(
     task._seen_executor_pause_start = None
     task._task_pause_started_at = None
     task.enable_after_start = True
-    task.config = {"启动后自动进入游戏": False, "进入游戏超时(秒)": 180}
+    task.config = {"Auto Enter Game After Launch": False, "Enter Game Timeout (sec)": 180}
     task.info_set = MagicMock()
     task.log_info = MagicMock()
     task.log_warning = MagicMock()
@@ -115,9 +115,9 @@ def _make_bare_launcher_task(
     task.sleep = MagicMock()
     task.get_global_config = MagicMock(
         return_value={
-            "启动模式": "自动识别",
-            "Google Play 协议": "googleplaygames://launch/?pid=2&id=com.HoYoverse.Planet",
-            "等待启动超时(秒)": 180,
+            "Launch Mode": "Auto Detect",
+            "Google Play URI": "googleplaygames://launch/?pid=2&id=com.HoYoverse.Planet",
+            "Launch Wait Timeout (sec)": 180,
         }
     )
 
@@ -501,11 +501,11 @@ def test_launcher_task_default_config_and_skip_when_disabled():
         real_task.config_description = {}
         real_task.config_type = {}
         LauncherTask.__init__(real_task)
-    assert real_task.default_config["启动后自动进入游戏"] is True
-    assert real_task.default_config["进入游戏超时(秒)"] == 180
+    assert real_task.default_config["Auto Enter Game After Launch"] is True
+    assert real_task.default_config["Enter Game Timeout (sec)"] == 180
 
     # 关闭自动进游开关时，fast path 不应触发 _enter_game
-    task.config["启动后自动进入游戏"] = False
+    task.config["Auto Enter Game After Launch"] = False
     task._enter_game = MagicMock()
     task._find_game_window = MagicMock(
         return_value={"hwnd": 300, "process": GAME_EXE, "hwnd_class": GAME_HWND_CLASS, "width": 1920, "height": 1080}
@@ -517,7 +517,7 @@ def test_launcher_task_default_config_and_skip_when_disabled():
 
 def test_launcher_task_enter_game_fast_path_when_already_in_world():
     task, _, _, _ = _make_bare_launcher_task(connected=True)
-    task.config["启动后自动进入游戏"] = True
+    task.config["Auto Enter Game After Launch"] = True
     fake_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     task.next_frame = MagicMock(return_value=fake_frame)
     task.click_box = MagicMock()
@@ -532,12 +532,12 @@ def test_launcher_task_enter_game_fast_path_when_already_in_world():
     task._enter_game(timeout=30.0)
     task.click_box.assert_not_called()
     task.ocr.assert_not_called()
-    task.info_set.assert_any_call("当前阶段", "已进入游戏")
+    task.info_set.assert_any_call("Current Phase", "Entered Game")
 
 
 def test_launcher_task_enter_game_full_flow_with_updating_and_popup():
     task, _, _, _ = _make_bare_launcher_task(connected=True)
-    task.config["启动后自动进入游戏"] = True
+    task.config["Auto Enter Game After Launch"] = True
     fake_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     task.next_frame = MagicMock(return_value=fake_frame)
     task.click_box = MagicMock()
@@ -576,14 +576,14 @@ def test_launcher_task_enter_game_full_flow_with_updating_and_popup():
     task._enter_game(timeout=15.0)
     assert [c.args[0].name for c in task.click_box.call_args_list] == ["开始游戏", "进入游戏", "确定"]
     assert all(c.kwargs.get("down_time") == 0.05 for c in task.click_box.call_args_list)
-    task.info_set.assert_any_call("当前阶段", "已进入游戏")
+    task.info_set.assert_any_call("Current Phase", "Entered Game")
 
 
 @pytest.mark.parametrize(
     ("ocr_text", "expected_msg"),
     [
         ("即将退出游戏，稍后将会从 Google Play Games 打开游戏", "Google Play"),
-        ("请先登录账号", "手动完成登录"),
+        ("请先登录账号", "complete login manually"),
     ],
 )
 def test_launcher_task_enter_game_raises_on_blocking_dialog(ocr_text, expected_msg):
@@ -627,7 +627,7 @@ def test_launcher_task_enter_game_prioritizes_blocking_modal_over_bottom_enter_b
     clock = iter([0.0, 0.1, 0.2])
     task.active_time = MagicMock(side_effect=lambda: next(clock, 0.3))
 
-    with pytest.raises(TaskDisabledException, match="手动完成登录"):
+    with pytest.raises(TaskDisabledException, match="complete login manually"):
         task._enter_game(timeout=30.0)
     task.click_box.assert_not_called()
     task.log_error.assert_called_once()
@@ -653,10 +653,10 @@ def test_launcher_task_enter_game_blocks_confirm_click_in_dangerous_dialog_conte
     clock = iter([0.0, 0.1, 0.2, 0.3, 0.4, 35.0])
     task.active_time = MagicMock(side_effect=lambda: next(clock, 35.0))
 
-    with pytest.raises(TaskDisabledException, match="超时"):
+    with pytest.raises(TaskDisabledException, match="Timed out"):
         task._enter_game(timeout=30.0)
     task.click_box.assert_not_called()
-    task.info_set.assert_any_call("当前阶段", "检测到风险弹窗，等待处理")
+    task.info_set.assert_any_call("Current Phase", "Risk popup detected; waiting to handle")
 
 
 def test_launcher_task_enter_game_timeout_raises():
@@ -668,14 +668,14 @@ def test_launcher_task_enter_game_timeout_raises():
     clock = iter([0.0, 0.1, 35.0])
     task.active_time = MagicMock(side_effect=lambda: next(clock, 35.0))
 
-    with pytest.raises(TaskDisabledException, match="超时"):
+    with pytest.raises(TaskDisabledException, match="Timed out"):
         task._enter_game(timeout=30.0)
 
 
 def test_launcher_task_existing_child_game_finishes_without_enter_world_wait():
     task, dm, _, _ = _make_bare_launcher_task(uses_child_session=True, connected=True)
-    task.config["启动后自动进入游戏"] = True
-    task.config["进入游戏超时(秒)"] = 120
+    task.config["Auto Enter Game After Launch"] = True
+    task.config["Enter Game Timeout (sec)"] = 120
     fake_client = SimpleNamespace(
         call=MagicMock(return_value={"exists": True, "width": 1920, "height": 1080}),
         try_call=MagicMock(return_value={"ok": True}),
@@ -723,7 +723,7 @@ def test_start_dependency_tracks_binding_across_stop_restart_and_disconnect(chil
 
 def test_existing_desktop_game_does_not_wait_for_world_or_change_current_cooking_ui():
     task, _, _, _ = _make_bare_launcher_task()
-    task.config["启动后自动进入游戏"] = True
+    task.config["Auto Enter Game After Launch"] = True
     task._find_game_window = MagicMock(return_value={"hwnd": 300})
     task._attach_game_capture = MagicMock()
     task._enter_game = MagicMock(side_effect=AssertionError("已有烹饪界面不能被进游等待阻塞"))
@@ -733,7 +733,7 @@ def test_existing_desktop_game_does_not_wait_for_world_or_change_current_cooking
 
 def test_new_game_binding_completes_before_separately_queued_entry_and_business_tasks():
     task, _, executor, _ = _make_bare_launcher_task(connected=False)
-    task.config["启动后自动进入游戏"] = True
+    task.config["Auto Enter Game After Launch"] = True
     entry = EnterGameTask.__new__(EnterGameTask)
     entry.info_clear = MagicMock()
     business = SimpleNamespace(name="cook")
@@ -786,17 +786,17 @@ def test_launcher_task_enter_game_aborts_quickly_when_game_window_disconnects():
     clock = iter([0.0, 0.1, 0.2, 0.3, 1.5, 1.6, 5.0, 5.1, 5.2])
     task.active_time = MagicMock(side_effect=lambda: next(clock, 10.0))
 
-    with pytest.raises(TaskDisabledException, match="已断开"):
+    with pytest.raises(TaskDisabledException, match="disconnected"):
         task._enter_game(timeout=180.0)
     assert task._pause_aware_wait.call_count >= 1
-    task.info_set.assert_any_call("当前阶段", "游戏已断开")
+    task.info_set.assert_any_call("Current Phase", "Game disconnected")
     task.log_error.assert_called_once()
 
 
 def test_launcher_task_restarts_launch_flow_after_pause_resume_when_game_gone():
     """进游期间用户点击暂停再恢复且游戏已关闭时，应自动重新执行一次完整拉起流程。"""
     task, dm, executor, _ = _make_bare_launcher_task(uses_child_session=True, connected=True)
-    task.config["启动后自动进入游戏"] = True
+    task.config["Auto Enter Game After Launch"] = True
     executor.pause_start = 100.0
 
     # 第一次进入 _enter_game 模拟：暂停恢复后 pause_start 变化，且拿不到帧、子会话游戏已不在
@@ -836,7 +836,7 @@ def test_launcher_task_attach_child_session_game_aborts_when_agent_disconnects()
     clock = iter([0.0, 0.1, 0.2, 4.5, 4.6])
     task.active_time = MagicMock(side_effect=lambda: next(clock, 10.0))
 
-    with pytest.raises(TaskDisabledException, match="子会话代理已断开"):
+    with pytest.raises(TaskDisabledException, match="disconnected"):
         task._attach_child_session_game(dm, fake_client, timeout=180.0, require_stable=True)
     task.log_error.assert_called_once()
 
@@ -865,7 +865,7 @@ def test_attach_rejects_disconnect_during_first_frame_capture(child_session):
     with (
         patch("src.tasks.LauncherTask.og", runtime),
         patch("src.tasks.LauncherTask.communicate"),
-        pytest.raises(TaskDisabledException, match="已断开"),
+        pytest.raises(TaskDisabledException, match="disconnected"),
     ):
         if child_session:
             task._attach_child_session_game(dm, client, timeout=20, require_stable=True)
@@ -874,7 +874,7 @@ def test_attach_rejects_disconnect_during_first_frame_capture(child_session):
 
     assert preferred["connected"] is False
     task._maybe_enter_game.assert_not_called()
-    assert not any(call.args == ("当前阶段", "游戏已就绪") for call in task.info_set.call_args_list)
+    assert not any(call.args == ("Current Phase", "Game Ready") for call in task.info_set.call_args_list)
 
 
 def test_first_frame_timeout_is_capture_error_and_keeps_dependencies_from_running():
@@ -888,10 +888,10 @@ def test_first_frame_timeout_is_capture_error_and_keeps_dependencies_from_runnin
     executor.onetime_task_queue = [dependency]
     clock = iter(i * 0.2 for i in range(1000))
     task.active_time = MagicMock(side_effect=lambda: next(clock))
-    with patch("src.tasks.LauncherTask.og", SimpleNamespace(app=None)), pytest.raises(TaskDisabledException, match="画面"):
+    with patch("src.tasks.LauncherTask.og", SimpleNamespace(app=None)), pytest.raises(TaskDisabledException, match="No valid game frame"):
         task.run()
     assert preferred["connected"] is False
-    task.info_set.assert_any_call("当前阶段", "采集失败")
+    task.info_set.assert_any_call("Current Phase", "Capture failed")
     dependency.disable.assert_called_once()
     task._maybe_enter_game.assert_not_called()
 
@@ -936,7 +936,7 @@ def test_first_frame_is_required_and_validates_actual_capture_size(size, in_chil
             assert preferred["resolution"] == f"{width}x{height}"
             dependency.disable.assert_not_called()
         else:
-            with pytest.raises(TaskDisabledException, match="分辨率"):
+            with pytest.raises(TaskDisabledException, match="resolution"):
                 task.run()
             assert preferred["connected"] is False
             dependency.disable.assert_called_once()
@@ -949,7 +949,7 @@ def test_attach_rechecks_connection_after_frame_validation():
     task._is_game_window_alive = MagicMock(side_effect=[True, False])
     with (
         patch("src.tasks.LauncherTask.og", SimpleNamespace(app=None)),
-        pytest.raises(TaskDisabledException, match="已断开"),
+        pytest.raises(TaskDisabledException, match="disconnected"),
     ):
         task.run()
     assert preferred["connected"] is False
@@ -974,7 +974,7 @@ def test_launcher_task_drive_child_session_launcher_aborts_when_agent_disconnect
     clock = iter([0.0, 0.1, 0.2, 4.5, 4.6])
     task.active_time = MagicMock(side_effect=lambda: next(clock, 10.0))
 
-    with pytest.raises(TaskDisabledException, match="子会话代理已断开"):
+    with pytest.raises(TaskDisabledException, match="disconnected"):
         task._drive_child_session_launcher(fake_client, timeout=180.0)
     task.log_error.assert_called_once()
     assert configured and configured[-1]["exe"] == [GAME_EXE]

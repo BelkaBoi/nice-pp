@@ -57,24 +57,24 @@ from src.vision.fishing_vision import (
 )
 from src.vision.food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
 
-GROUP_FISHING = "自动钓鱼"
+GROUP_FISHING = "Auto Fishing"
 
 CAST_COUNT_OPTIONS: dict[str, int] = {
-    "10 竿（快速测试）": 10,
-    "20 竿（推荐）": 20,
-    "50 竿": 50,
-    "100 竿": 100,
+    "10 casts (quick test)": 10,
+    "20 casts (Recommended)": 20,
+    "50 casts": 50,
+    "100 casts": 100,
 }
 
 CAST_HOLD_OPTIONS: dict[str, float] = {
-    "近距离（蓄力 0.20 秒）": 0.20,
-    "中距离（蓄力 0.35 秒，推荐）": 0.35,
-    "远距离（蓄力 0.65 秒）": 0.65,
+    "Short (charge 0.20s)": 0.20,
+    "Medium (charge 0.35s, Recommended)": 0.35,
+    "Long (charge 0.65s)": 0.65,
 }
 
 SPOT_QUALITY_OPTIONS: dict[str, str] = {
-    "全部鱼影（默认，见鱼就钓）": "all",
-    "金边鱼影优先（无金边时钓普通鱼）": "gold_priority",
+    "All fish shadows (default, fish at every shadow)": "all",
+    "Golden-rim shadows first (fish normal shadows if none)": "gold_priority",
 }
 
 
@@ -83,34 +83,34 @@ class FishingTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "定点自动钓鱼"
-        self.description = "自动切竿、抛竿瞄准鱼影、识别咬钩图标、细红线脉冲防断线、零饥饿吃食物并记录渔获日报"
+        self.name = "Spot Auto-Fishing"
+        self.description = "Equips the rod, aims casts at fish shadows, detects bite icons, prevents line snaps with red-line pulses, auto-eats at zero hunger, and records the Fishing Report"
         self.group_name = GROUP_FISHING
         self.group_icon = FluentIcon.SEND
         self.icon = FluentIcon.FLAG
         self.default_config.update(
             {
-                "计划抛竿次数": "20 竿（推荐）",
-                "抛竿蓄力时长": "中距离（蓄力 0.35 秒，推荐）",
-                "抛竿自动瞄准鱼影": True,
-                "鱼影目标策略": "全部鱼影（默认，见鱼就钓）",
-                "零饥饿自动吃食物": True,
-                "统计钓获鱼类名称": True,
+                "Planned Casts": "20 casts (Recommended)",
+                "Cast Charge Duration": "Medium (charge 0.35s, Recommended)",
+                "Auto-Aim at Fish Shadows": True,
+                "Fish Shadow Target Strategy": "All fish shadows (default, fish at every shadow)",
+                "Auto-Eat at Zero Hunger": True,
+                "Record Fish Species": True,
             }
         )
         self.config_description.update(
             {
-                "计划抛竿次数": "本次定点钓鱼最多执行的抛竿轮次",
-                "抛竿蓄力时长": "关闭自动瞄准或水域未检出鱼影回退直抛时的蓄力时长",
-                "抛竿自动瞄准鱼影": "按住左键瞄准落点圈自动锁鱼，兼容淡水池塘、海边与星空街市运河",
-                "鱼影目标策略": "选择优先锁定金边稀有鱼影还是见鱼即钓",
-                "零饥饿自动吃食物": "饥饿为 0 或提示没有力气时自动按 Z 吃快捷栏食物",
-                "统计钓获鱼类名称": "通过 OCR 记录每次钓获的鱼种、品质与焕彩并同步至渔获日报",
+                "Planned Casts": "Maximum number of cast rounds in this Spot Auto-Fishing run",
+                "Cast Charge Duration": "Charge duration used when auto-aim is off or no fish shadow is detected and the cast falls back to a direct cast",
+                "Auto-Aim at Fish Shadows": "Hold the left button to aim at the landing circle and lock onto fish; works in freshwater ponds, the coast, and Galactic Bazaar canals",
+                "Fish Shadow Target Strategy": "Choose whether to prioritize golden-rim rare fish shadows or fish at every shadow",
+                "Auto-Eat at Zero Hunger": "Presses Z to eat quick-slot food at 0 hunger or when the no-stamina prompt appears",
+                "Record Fish Species": "Uses OCR to record each catch's species, rarity, and Radiant status and syncs them to the Fishing Report",
             }
         )
-        self.config_type["计划抛竿次数"] = {"type": "drop_down", "options": list(CAST_COUNT_OPTIONS.keys())}
-        self.config_type["抛竿蓄力时长"] = {"type": "drop_down", "options": list(CAST_HOLD_OPTIONS.keys())}
-        self.config_type["鱼影目标策略"] = {"type": "drop_down", "options": list(SPOT_QUALITY_OPTIONS.keys())}
+        self.config_type["Planned Casts"] = {"type": "drop_down", "options": list(CAST_COUNT_OPTIONS.keys())}
+        self.config_type["Cast Charge Duration"] = {"type": "drop_down", "options": list(CAST_HOLD_OPTIONS.keys())}
+        self.config_type["Fish Shadow Target Strategy"] = {"type": "drop_down", "options": list(SPOT_QUALITY_OPTIONS.keys())}
 
     @staticmethod
     def _record_catch_info(
@@ -154,11 +154,11 @@ class FishingTask(BasePPTask):
         if adapter is not None:
             adapter.release()
         if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
-            runtime.log(f"{reason}，自动钓鱼安全停止。")
+            runtime.log(f"{reason}; Auto-Fishing stopped safely.")
             return (False, False, exhausted_recoveries)
-        st_now = food_vision.inspect(ref_frame) if (food_vision.ready and ref_frame is not None) else None
+        st_now = food_vision.inspect(ref_frame, runtime=runtime) if (food_vision.ready and ref_frame is not None) else None
         if st_now is not None and st_now.hud_visible and not st_now.food_configured:
-            runtime.log("检测到角色没有力气且快捷栏未配置食物，自动钓鱼安全停止。")
+            runtime.log("Character has no stamina and no quick-slot food is configured; Auto-Fishing stopped safely.")
             return (False, False, exhausted_recoveries)
         ref_frame = retract_if_line_still_active(
             runtime, adapter, fishing_vision, ref_frame, retract_fn=retract_cast_and_wait
@@ -184,13 +184,13 @@ class FishingTask(BasePPTask):
         return (True, ate_ok, next_recoveries)
 
     def run(self) -> bool:
-        max_casts = CAST_COUNT_OPTIONS.get(str(self.config.get("计划抛竿次数") or ""), 20)
-        cast_hold = CAST_HOLD_OPTIONS.get(str(self.config.get("抛竿蓄力时长") or ""), 0.35)
-        auto_aim = bool(self.config.get("抛竿自动瞄准鱼影", True))
-        raw_quality = SPOT_QUALITY_OPTIONS.get(str(self.config.get("鱼影目标策略") or ""), "all")
+        max_casts = CAST_COUNT_OPTIONS.get(str(self.config.get("Planned Casts") or ""), 20)
+        cast_hold = CAST_HOLD_OPTIONS.get(str(self.config.get("Cast Charge Duration") or ""), 0.35)
+        auto_aim = bool(self.config.get("Auto-Aim at Fish Shadows", True))
+        raw_quality = SPOT_QUALITY_OPTIONS.get(str(self.config.get("Fish Shadow Target Strategy") or ""), "all")
         target_quality = "gold_priority" if normalize_fish_target_quality(raw_quality) != "all" else "all"
-        auto_eat = bool(self.config.get("零饥饿自动吃食物", True))
-        record_harvest = bool(self.config.get("统计钓获鱼类名称", True))
+        auto_eat = bool(self.config.get("Auto-Eat at Zero Hunger", True))
+        record_harvest = bool(self.config.get("Record Fish Species", True))
         bite_timeout = 18.0
         reel_timeout = 45.0
 
@@ -204,15 +204,15 @@ class FishingTask(BasePPTask):
             adapter = runtime._foreground_input()
 
             if not vision.bite_ready:
-                runtime.log("缺少咬钩图标模板（assets/vision/fishing/bite_icon.png），无法启动自动钓鱼。")
+                runtime.log("Missing bite icon template (assets/vision/fishing/bite_icon.png); Auto-Fishing cannot start.")
                 return False
 
             aim_enabled = auto_aim and coastal_vision.reticle_ready
-            aim_suffix = "（优先金边）" if (aim_enabled and target_quality == "gold_priority") else ""
-            aim_note = f" + 抛竿落点自动瞄准鱼影{aim_suffix}" if aim_enabled else ""
-            eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
+            aim_suffix = " (golden-rim priority)" if (aim_enabled and target_quality == "gold_priority") else ""
+            aim_note = f" + auto-aim casts at fish shadows{aim_suffix}" if aim_enabled else ""
+            eat_note = " + auto-eat at zero hunger" if (auto_eat and food_vision.ready) else ""
             runtime.log(
-                f"开始定点自动钓鱼（计划 {max_casts} 竿，抛竿蓄力 {cast_hold:.2f}s{aim_note}，咬钩图标 + 红线防断线{eat_note}）……"
+                f"Starting Spot Auto-Fishing (planned {max_casts} casts, cast charge {cast_hold:.2f}s{aim_note}, bite icon + red-line anti-snap{eat_note})..."
             )
 
             casts = 0
@@ -237,21 +237,21 @@ class FishingTask(BasePPTask):
                 while casts < max_casts and loop_steps < max_loop_guards:
                     loop_steps += 1
                     idx = casts + 1
-                    self.info_set("抛竿", f"{casts}/{max_casts}")
-                    self.info_set("钓获", catches)
+                    self.info_set("Casts", f"{casts}/{max_casts}")
+                    self.info_set("Catches", catches)
                     if runtime.stopped:
-                        stop_reason = "手动停止"
+                        stop_reason = "Manual stop"
                         return False
 
                     pre_frame = runtime.capture(stop_on_bad_frame=False)
                     if int(pre_frame.max()) == 0:
-                        stop_reason = "未获取到游戏画面"
-                        runtime.log("未获取到有效游戏画面，定点自动钓鱼安全停止。")
+                        stop_reason = "No game frame captured"
+                        runtime.log("No valid game frame captured; Spot Auto-Fishing stopped safely.")
                         return False
 
                     if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame) is not None:
-                        stop_reason = "背包已满或钓具异常"
-                        runtime.log("检测到背包已满或钓具状态提示，自动钓鱼安全停止。")
+                        stop_reason = "Backpack full or rod issue"
+                        runtime.log("Backpack full or rod status prompt detected; Auto-Fishing stopped safely.")
                         break
 
                     d_hit = detector.detect(pre_frame)
@@ -273,20 +273,20 @@ class FishingTask(BasePPTask):
 
                     if casts == 0 and vision.tool_tab_ready and vision.is_tool_visible(pre_frame):
                         if not ensure_fishing_rod_equipped(runtime, adapter, vision, frame=pre_frame):
-                            stop_reason = "未手持钓竿"
+                            stop_reason = "Fishing rod not held"
                             return False
                         pre_frame = runtime.capture()
 
                     if food_vision.ready:
-                        food_st = food_vision.inspect(pre_frame)
+                        food_st = food_vision.inspect(pre_frame, runtime=runtime)
                         if food_st.hud_visible and food_st.hunger_zero:
                             if not auto_eat:
-                                stop_reason = "饥饿值为 0"
-                                runtime.log("检测到饥饿值为 0 且未开启自动吃食物，自动钓鱼安全停止。")
+                                stop_reason = "Hunger at 0"
+                                runtime.log("Hunger is 0 and auto-eat is disabled; Auto-Fishing stopped safely.")
                                 break
                             if not food_st.food_configured:
-                                stop_reason = "未配置快捷食物"
-                                runtime.log("检测到饥饿值为 0 但快捷栏未配置食物，自动钓鱼安全停止。")
+                                stop_reason = "No quick-slot food configured"
+                                runtime.log("Hunger is 0 but no quick-slot food is configured; Auto-Fishing stopped safely.")
                                 break
                             if food_st.should_eat:
                                 adapter.release()
@@ -304,10 +304,10 @@ class FishingTask(BasePPTask):
                                 if ate_ok:
                                     if eaten_now > 0:
                                         eats += eaten_now
-                                        runtime.log(f"检测到饥饿值为 0，已自动按 Z 吃食物（累计 {eats} 次）。", detail=True)
+                                        runtime.log(f"Hunger at 0; pressed Z to eat food automatically (total {eats} times).", detail=True)
                                 else:
-                                    stop_reason = "食物已耗尽"
-                                    runtime.log("连续 2 次按 Z 后饥饿值仍为 0，自动钓鱼安全停止。")
+                                    stop_reason = "Food exhausted"
+                                    runtime.log("Hunger is still 0 after pressing Z twice; Auto-Fishing stopped safely.")
                                     break
 
                     cast_aim_res = None
@@ -324,13 +324,13 @@ class FishingTask(BasePPTask):
                                 pre_frame,
                                 auto_eat=auto_eat,
                                 exhausted_recoveries=exhausted_recoveries,
-                                reason="检测到角色没有力气无法使用鱼竿",
+                                reason="Character has no stamina to use the fishing rod",
                                 fishing_vision=vision,
                                 adapter=adapter,
                                 dialogue_detector=detector,
                             )
                             if not cont:
-                                stop_reason = "体力不足"
+                                stop_reason = "Insufficient stamina"
                                 break
                             if ate_ok:
                                 eats += 1
@@ -360,7 +360,7 @@ class FishingTask(BasePPTask):
                                 tracker=adaptive_tracker,
                             )
                             if aim_res.status == "stopped" or runtime.stopped:
-                                stop_reason = "手动停止"
+                                stop_reason = "Manual stop"
                                 return False
                             if used_coastal_detector and aim_res.status != "stamina":
                                 adapt_note = adaptive_tracker.record_aim_outcome(aim_res, now=task_time.monotonic())
@@ -373,13 +373,13 @@ class FishingTask(BasePPTask):
                                     aim_res.frame,
                                     auto_eat=auto_eat,
                                     exhausted_recoveries=exhausted_recoveries,
-                                    reason="检测到角色没有力气无法继续抛竿",
+                                    reason="Character has no stamina to continue casting",
                                     fishing_vision=vision,
                                     adapter=adapter,
                                     dialogue_detector=detector,
                                 )
                                 if not cont:
-                                    stop_reason = "体力不足"
+                                    stop_reason = "Insufficient stamina"
                                     break
                                 if ate_ok:
                                     eats += 1
@@ -410,7 +410,7 @@ class FishingTask(BasePPTask):
                                 break
 
                         if runtime.stopped:
-                            stop_reason = "手动停止"
+                            stop_reason = "Manual stop"
                             return False
 
                         if not exhausted_toast and not cast_confirmed:
@@ -425,13 +425,13 @@ class FishingTask(BasePPTask):
                                 check_frame,
                                 auto_eat=auto_eat,
                                 exhausted_recoveries=exhausted_recoveries,
-                                reason="检测到角色没有力气无法继续抛竿",
+                                reason="Character has no stamina to continue casting",
                                 fishing_vision=vision,
                                 adapter=adapter,
                                 dialogue_detector=detector,
                             )
                             if not cont:
-                                stop_reason = "体力不足"
+                                stop_reason = "Insufficient stamina"
                                 break
                             if ate_ok:
                                 eats += 1
@@ -439,8 +439,8 @@ class FishingTask(BasePPTask):
 
                         if not cast_confirmed:
                             if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
-                                stop_reason = "离水面过远无法抛竿"
-                                runtime.log("当前位置离水面太远或无法抛竿，请靠近水边面向水面后再试。")
+                                stop_reason = "Too far from water to cast"
+                                runtime.log("Current position is too far from water or cannot cast; move closer to the water and face it before retrying.")
                                 break
                             casts += 1
                             runtime.sleep(0.6)
@@ -481,7 +481,7 @@ class FishingTask(BasePPTask):
                         runtime.sleep(0.06)
 
                     if runtime.stopped:
-                        stop_reason = "手动停止"
+                        stop_reason = "Manual stop"
                         return False
 
                     if cast_cancelled:
@@ -493,13 +493,13 @@ class FishingTask(BasePPTask):
                                 frame,
                                 auto_eat=auto_eat,
                                 exhausted_recoveries=exhausted_recoveries,
-                                reason="检测到角色没有力气无法抛竿",
+                                reason="Character has no stamina to cast",
                                 fishing_vision=vision,
                                 adapter=adapter,
                                 dialogue_detector=detector,
                             )
                             if not cont:
-                                stop_reason = "体力不足"
+                                stop_reason = "Insufficient stamina"
                                 break
                             if ate_ok:
                                 eats += 1
@@ -510,7 +510,7 @@ class FishingTask(BasePPTask):
                     if bite_hit is None and not early_dialogue:
                         exhausted_recoveries = 0
                         bite_timeouts += 1
-                        runtime.log(f"第 {idx} 竿等待 {bite_timeout:.0f}s 未检测到咬钩图标，收竿重抛。", detail=True)
+                        runtime.log(f"Cast {idx} waited {bite_timeout:.0f}s without a bite icon; retracting and recasting.", detail=True)
                         retract_cast_and_wait(runtime, adapter, vision)
                         continue
 
@@ -543,7 +543,7 @@ class FishingTask(BasePPTask):
                         toast_catch_frames = reel_result.catch_toast_frames
 
                     if runtime.stopped or reel_outcome == "stopped":
-                        stop_reason = "手动停止"
+                        stop_reason = "Manual stop"
                         return False
 
                     cast_is_gold = bool(cast_aim_res is not None and getattr(cast_aim_res, "target_is_gold", False))
@@ -567,7 +567,7 @@ class FishingTask(BasePPTask):
                             caught_radiant = catch_info.is_radiant
                         for _ in range(8):
                             if runtime.stopped:
-                                stop_reason = "手动停止"
+                                stop_reason = "Manual stop"
                                 return False
                             runtime.press_key("skip", post_delay=0.45)
                             after = runtime.capture()
@@ -622,13 +622,13 @@ class FishingTask(BasePPTask):
                     else:
                         reel_failures += 1
 
-                    self.info_set("抛竿", f"{casts}/{max_casts}")
-                    self.info_set("钓获", catches)
+                    self.info_set("Casts", f"{casts}/{max_casts}")
+                    self.info_set("Catches", catches)
                     runtime.sleep(0.55 if (reel_outcome == "caught" and record_harvest) else 0.65)
             finally:
                 stats_tracker.finish(
-                    status="stopped" if (runtime.stopped or stop_reason == "手动停止") else "completed",
-                    stop_reason=stop_reason or ("手动停止" if runtime.stopped else ""),
+                    status="stopped" if (runtime.stopped or stop_reason == "Manual stop") else "completed",
+                    stop_reason=stop_reason or ("Manual stop" if runtime.stopped else ""),
                     casts=casts,
                     catches=catches,
                     gold_catches=gold_catches,
@@ -639,8 +639,8 @@ class FishingTask(BasePPTask):
                 )
                 adapter.release()
 
-            eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
+            eat_note_end = f", auto-eat {eats} times" if eats > 0 else ""
             harvest_summary = format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
-            harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
-            runtime.log(f"定点自动钓鱼结束：共抛竿 {casts} 次，完成收竿 {catches} 次{eat_note_end}{harvest_note}。")
+            harvest_note = f"; Catch stats: {harvest_summary}" if harvest_summary else ""
+            runtime.log(f"Spot Auto-Fishing finished: casts {casts}, catches {catches} times{eat_note_end}{harvest_note}.")
             return True

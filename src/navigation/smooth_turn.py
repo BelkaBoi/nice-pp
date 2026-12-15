@@ -86,9 +86,9 @@ class SmoothTurnServo:
         prefer_side_override: str | None = None,
     ) -> None:
         if old_ocean_side not in ("left", "right"):
-            raise ValueError(f"old_ocean_side 必须为 'left' 或 'right'，收到 {old_ocean_side!r}")
+            raise ValueError(f"old_ocean_side must be 'left' or 'right', got {old_ocean_side!r}")
         if prefer_side_override is not None and prefer_side_override not in ("left", "right"):
-            raise ValueError(f"prefer_side_override 必须为 'left'、'right' 或 None，收到 {prefer_side_override!r}")
+            raise ValueError(f"prefer_side_override must be 'left', 'right', or None, got {prefer_side_override!r}")
         self.old_ocean_side: str = old_ocean_side
         self.new_side: str = (
             prefer_side_override

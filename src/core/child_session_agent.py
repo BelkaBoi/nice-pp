@@ -22,7 +22,7 @@ def patch_agent_input() -> None:
         self._front(hwnd)
         # SetCursorPos 不能提供 Unity 锁鼠场景需要的相对输入，必须在代理所在会话发 SendInput。
         if not send_mouse_relative(dx, dy):
-            raise OSError("子会话相对鼠标输入发送失败")
+            raise OSError("Failed to send child session relative mouse input")
 
     def restart(self) -> None:
         command = [

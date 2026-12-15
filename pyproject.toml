@@ -1,7 +1,7 @@
 [project]
-name = "ok-pp"
+name = "nice-pp"
 version = "0.1.0"
-description = "《星布谷地》（Petit Planet）自动化脚本，基于 ok-script"
+description = "English-oriented global fork of ok-pp: Windows automation for Petit Planet, built on ok-script"
 readme = "README.md"
 requires-python = "==3.12.*"
 

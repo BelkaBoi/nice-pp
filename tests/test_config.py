@@ -24,9 +24,9 @@ def test_game_window_and_child_session_contract():
     assert win["start_exe"] is False
     assert config["onetime_tasks"][0] == ["src.tasks.LauncherTask", "LauncherTask"]
     assert launch_option in config["global_configs"]
-    assert launch_option.default_config["启动模式"] == "自动识别"
-    assert launch_option.default_config["Google Play 协议"] == DEFAULT_GOOGLE_PLAY_URI
-    assert launch_option.default_config["等待启动超时(秒)"] == 180
+    assert launch_option.default_config["Launch Mode"] == "Auto Detect"
+    assert launch_option.default_config["Google Play URI"] == DEFAULT_GOOGLE_PLAY_URI
+    assert launch_option.default_config["Launch Wait Timeout (sec)"] == 180
     assert win["interaction"][0] is PPInteraction
     assert win["interaction"] == [PPInteraction]
     assert win["capture_method"][0] == "WGC"
@@ -49,23 +49,23 @@ def test_template_and_paths_exist():
 def test_game_keys_preserve_legacy_bindings():
     defaults = game_key_option.default_config
     for legacy_key in (
-        "前进",
-        "向左",
-        "后退",
-        "向右",
-        "冲刺",
-        "主动作",
-        "聊天",
-        "交互",
-        "翻越",
-        "背包",
-        "地图",
-        "络米足迹",
-        "活动中心",
-        "便携餐食",
-        "快速收起工具",
-        "工具环",
-        "手机",
+        "Forward",
+        "Left",
+        "Backward",
+        "Right",
+        "Sprint",
+        "Primary Action",
+        "Chat",
+        "Interact",
+        "Vault",
+        "Backpack",
+        "Map",
+        "Loomi Footprints",
+        "Event Center",
+        "Portable Food",
+        "Quick Stow Tool",
+        "Tool Ring",
+        "Phone",
     ):
         assert legacy_key in defaults
 
@@ -94,7 +94,7 @@ def test_registered_tasks_groups_custom_tabs_and_assets():
     trigger_names = {cls_name for _, cls_name in config["trigger_tasks"]}
     assert {"ResidentAssistTask", "AutoDialogTask"} <= trigger_names
 
-    assert set(config["task_category_colors"].keys()) >= {"游戏启停", "日常领奖", "自动钓鱼", "生活与寻路"}
+    assert set(config["task_category_colors"].keys()) >= {"Game Control", "Daily Claims", "Auto Fishing", "Life & Navigation"}
     custom_tabs = config.get("custom_tabs") or []
     tab_classes = {cls_name for _, cls_name in custom_tabs}
     assert tab_classes == {"QuickAssistTab", "FishingReportTab"}
@@ -102,7 +102,7 @@ def test_registered_tasks_groups_custom_tabs_and_assets():
         mod = importlib.import_module(mod_name)
         assert hasattr(mod, cls_name)
 
-    assert any(opt.name == "常驻辅助策略" for opt in config["global_configs"])
+    assert any(opt.name == "Resident Assist Policy" for opt in config["global_configs"])
 
     # 验证视觉小图、ONNX 模型、图集与内置兑换码资产完整就位
     for rel_path in (

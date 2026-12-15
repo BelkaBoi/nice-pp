@@ -68,11 +68,11 @@ class _FaultTolerantStartupGuard(StartupAppsLogonGuard):
                 if restore_kwargs:
                     restore_pending_startup_guard(**restore_kwargs)
             except (OSError, pywintypes.com_error):
-                logger.exception("清理未完成的自启守护备份失败，保留备份供下次恢复")
+                logger.exception("Failed to clean up incomplete startup guard backup; keeping it for recovery next time")
             self._lock = getattr(self, "_lock", None) or threading.Lock()
             self._restored = True
             self._timer = None
-            logger.exception("子会话自启守护初始化异常，已降级跳过（不影响子会话启动）")
+            logger.exception("Child session startup guard initialization failed; skipped gracefully (does not affect child session launch)")
 
 
 def _enable_rdp_hardware_gpu_policy() -> None:
@@ -88,7 +88,7 @@ def _enable_rdp_hardware_gpu_policy() -> None:
         ) as key:
             winreg.SetValueEx(key, "bEnumerateHWBeforeSW", 0, winreg.REG_DWORD, 1)
     except OSError as exc:
-        logger.debug(f"写入 RDP 硬件 GPU 策略失败（非管理员权限属正常）: {exc}")
+        logger.debug(f"Failed to write RDP hardware GPU policy (normal without administrator rights): {exc}")
 
 
 def _patch_child_session_window_nonblocking() -> bool:
@@ -177,7 +177,7 @@ def _patch_child_session_window_nonblocking() -> bool:
             except RuntimeError as exc:
                 with self._lock:
                     self._ok_pp_bg_refreshing = False
-                logger.debug(f"启动子会话异步探针线程失败: {exc}")
+                logger.debug(f"Failed to start child session async probe thread: {exc}")
             return result
 
         if result is not None:
@@ -240,7 +240,7 @@ def _patch_child_session_host_and_tab(*, include_gui: bool) -> bool:
         try:
             restore_pending_startup_guard()
         except (OSError, pywintypes.com_error) as exc:
-            logger.warning(f"启动恢复子会话自启守护残留备份失败: {exc}")
+            logger.warning(f"Failed to restore leftover child session startup guard backup at startup: {exc}")
 
     from ok.ui.qt.child_session import child_session_tab as tab_mod
     from ok.ui.qt.child_session import rdp_view as rdp_mod
@@ -303,7 +303,7 @@ def _patch_child_session_host_and_tab(*, include_gui: bool) -> bool:
                 try:
                     set_filter(False)
                 except RuntimeError as exc:
-                    logger.debug(f"移除已销毁的 RDP 控件事件过滤器失败: {exc}")
+                    logger.debug(f"Failed to remove event filter from destroyed RDP control: {exc}")
             # 销毁原生控件前必须先断开 COM 事件订阅，防止旧控件同步发出 OnDisconnected 干扰新会话启动
             event_conn = getattr(view, "_event_connection", None)
             view._event_connection = None
@@ -313,7 +313,7 @@ def _patch_child_session_host_and_tab(*, include_gui: bool) -> bool:
                     try:
                         disconnect_fn()
                     except COMError as exc:
-                        logger.debug(f"断开 RDP COM 事件订阅失败: {exc}")
+                        logger.debug(f"Failed to disconnect RDP COM event subscription: {exc}")
             events = getattr(view, "_events", None)
             view._events = None
             if events is not None and hasattr(events, "view"):
@@ -332,7 +332,7 @@ def _patch_child_session_host_and_tab(*, include_gui: bool) -> bool:
                 try:
                     rdp_mod._user32().DestroyWindow(rdp_mod.wintypes.HWND(hwnd))
                 except OSError as exc:
-                    logger.debug(f"销毁 RDP 原生窗口失败: {exc}")
+                    logger.debug(f"Failed to destroy native RDP window: {exc}")
 
         def _patched_connect_session(
             self: Any,
@@ -346,7 +346,7 @@ def _patch_child_session_host_and_tab(*, include_gui: bool) -> bool:
             if self._rdp is not None and not self.is_connected:
                 try:
                     if int(getattr(self._rdp, "Connected", 0)) == 2:
-                        logger.info("检测到 RDP 控件残留握手态，自动重建控件")
+                        logger.info("Detected leftover RDP control handshake state; rebuilding control")
                         _destroy_rdp_control(self)
                         rebuilt = True
                 except (COMError, RuntimeError):
@@ -357,7 +357,7 @@ def _patch_child_session_host_and_tab(*, include_gui: bool) -> bool:
             except Exception as first_exc:
                 if rebuilt:
                     raise
-                logger.warning(f"RDP 首次连接异常，尝试重建控件重试一次: {first_exc}")
+                logger.warning(f"RDP initial connection failed; rebuilding control and retrying once: {first_exc}")
                 _destroy_rdp_control(self)
                 return orig_connect(self, width, height, user_name, password)
 
@@ -734,7 +734,7 @@ def _release_executor_inputs(executor: Any) -> None:
             try:
                 release_fn()
             except Exception as exc:
-                logger.debug("释放交互层按键失败", exc_info=exc)
+                logger.debug("Failed to release interaction keys", exc_info=exc)
 
 
 def _patch_session_input() -> bool:
@@ -856,7 +856,7 @@ def _patch_run_bar_hotkey_stop() -> bool:
                 stop_fn = getattr(executor, "stop_current_task", None)
                 if callable(stop_fn):
                     stop_fn()
-                logger.info("快捷键/运行栏已停止当前单次任务并释放全部按键。")
+                logger.info("Hotkey/run bar stopped the current one-time task and released all keys.")
             pause_fn = getattr(executor, "pause", None)
             if callable(pause_fn):
                 pause_fn()
@@ -897,6 +897,6 @@ def apply_ok_script_patches(*, include_gui: bool = True) -> dict[str, bool]:
             results[name] = bool(fn())
         except Exception as exc:
             results[name] = False
-            logger.warning(f"挂载 ok-script 兼容补丁 {name} 失败", exc_info=exc)
+            logger.warning(f"Applying ok-script compatibility patch {name} failed", exc_info=exc)
 
     return results

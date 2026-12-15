@@ -11,13 +11,13 @@ from src.runtime.task_clock import bind_task_clock
 from src.tasks._bazaar_bridge_engine import BazaarBridgeFishingEngine
 from src.tasks.BasePPTask import BasePPTask
 
-GROUP_FISHING = "自动钓鱼"
+GROUP_FISHING = "Auto Fishing"
 
 BAZAAR_TARGET_OPTIONS: dict[str, int] = {
-    "无限循环（直至手动停止、背包满或体力耗尽）": 0,
-    "钓满 20 条鱼后停止": 20,
-    "钓满 50 条鱼后停止": 50,
-    "钓满 100 条鱼后停止": 100,
+    "Unlimited loop (until manual stop, backpack full, or stamina depleted)": 0,
+    "Stop after 20 catches": 20,
+    "Stop after 50 catches": 50,
+    "Stop after 100 catches": 100,
 }
 
 
@@ -26,46 +26,46 @@ class BazaarBridgeFishingTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "星空街市绕桥自动钓鱼"
-        self.description = "在星空街市河岸石桥四桥角循环自动钓鱼，支持抢鱼回避、零饥饿吃食物与渔获日报统计"
+        self.name = "Galactic Bazaar Bridge Auto-Fishing"
+        self.description = "Automatically fishes in a loop at the four bridge corners of the Galactic Bazaar canal; supports avoiding competing anglers, auto-eat at zero hunger, and Fishing Report stats"
         self.group_name = GROUP_FISHING
         self.group_icon = FluentIcon.SEND
         self.icon = FluentIcon.SYNC
         self.default_config.update(
             {
-                "计划钓获条数": "无限循环（直至手动停止、背包满或体力耗尽）",
-                "抢鱼回避（有人在钓时自动避让）": True,
-                "零饥饿自动吃食物": True,
-                "统计钓获鱼类名称": True,
+                "Target Catches": "Unlimited loop (until manual stop, backpack full, or stamina depleted)",
+                "Avoid Competing Anglers (yield when someone is fishing)": True,
+                "Auto-Eat at Zero Hunger": True,
+                "Record Fish Species": True,
             }
         )
         self.config_description.update(
             {
-                "计划钓获条数": "达到目标条数后自动收工；默认无限循环直至背包满、体力耗尽或手动停止",
-                "抢鱼回避（有人在钓时自动避让）": "检测到其他玩家的浮漂/鱼线落点时自动避让或切换下一桥角",
-                "零饥饿自动吃食物": "饥饿值为 0 或体力不足时自动按 Z 吃快捷栏食物",
-                "统计钓获鱼类名称": "记录每次钓获的鱼种、品质与焕彩并同步至渔获日报",
+                "Target Catches": "Stops automatically after reaching the target count; defaults to unlimited looping until the backpack is full, stamina is depleted, or stopped manually",
+                "Avoid Competing Anglers (yield when someone is fishing)": "Yields or moves to the next bridge corner when another player's float or fishing line is detected",
+                "Auto-Eat at Zero Hunger": "Presses Z to eat quick-slot food at 0 hunger or low stamina",
+                "Record Fish Species": "Records each catch's species, rarity, and Radiant status and syncs them to the Fishing Report",
             }
         )
-        self.config_type["计划钓获条数"] = {"type": "drop_down", "options": list(BAZAAR_TARGET_OPTIONS.keys())}
+        self.config_type["Target Catches"] = {"type": "drop_down", "options": list(BAZAAR_TARGET_OPTIONS.keys())}
 
     def run(self) -> bool:
         params = {
-            "max_catches": BAZAAR_TARGET_OPTIONS.get(str(self.config.get("计划钓获条数") or ""), 0),
-            "avoid_competition": bool(self.config.get("抢鱼回避（有人在钓时自动避让）", True)),
-            "auto_eat": bool(self.config.get("零饥饿自动吃食物", True)),
-            "record_harvest": bool(self.config.get("统计钓获鱼类名称", True)),
+            "max_catches": BAZAAR_TARGET_OPTIONS.get(str(self.config.get("Target Catches") or ""), 0),
+            "avoid_competition": bool(self.config.get("Avoid Competing Anglers (yield when someone is fishing)", True)),
+            "auto_eat": bool(self.config.get("Auto-Eat at Zero Hunger", True)),
+            "record_harvest": bool(self.config.get("Record Fish Species", True)),
         }
         with bind_task_clock(self):
             runtime = PPRuntime(self, allow_background=True)
             try:
                 frame = runtime.capture(stop_on_bad_frame=False)
                 if int(frame.max()) == 0:
-                    runtime.log("未获取到有效游戏画面，星空街市绕桥自动钓鱼安全停止。")
+                    runtime.log("No valid game frame captured; Galactic Bazaar Bridge Auto-Fishing stopped safely.")
                     return False
-                self.info_set("抢鱼回避", "开启" if params["avoid_competition"] else "关闭")
+                self.info_set("Avoid Competition", "On" if params["avoid_competition"] else "Off")
                 ok = BazaarBridgeFishingEngine().execute(runtime, params)
-                self.info_set("状态", "已完成" if ok else "已停止")
+                self.info_set("Status", "Completed" if ok else "Stopped")
                 return ok
             finally:
                 runtime.release()

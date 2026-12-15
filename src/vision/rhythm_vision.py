@@ -179,7 +179,21 @@ class RhythmVision:
             return "LISTEN"
         return None
 
-    def detect_banner(self, frame: np.ndarray | None) -> BannerHit | None:
+    @staticmethod
+    def _ocr_banner_confirms(runtime: object | None, frame: np.ndarray, phase: str) -> bool:
+        ocr_fn = getattr(runtime, "ocr", None) if runtime is not None else None
+        if not callable(ocr_fn):
+            return False
+        keywords = (
+            ("Remember", "Memorize", "Watch", "Listen", "Observe", "Learn", "记住")
+            if phase == "LISTEN"
+            else ("Jump", "Dance", "Let's", "Your Turn", "Copy", "Follow", "Go", "Ready", "一起跳")
+        )
+        hits = ocr_fn(roi=BANNER_COLOR_ROI, frame=frame) or ()
+        joined = " ".join(str(getattr(hit, "text", "") or "") for hit in hits).casefold()
+        return any(kw.casefold() in joined for kw in keywords)
+
+    def detect_banner(self, frame: np.ndarray | None, runtime: object | None = None) -> BannerHit | None:
         fast = self.detect_banner_fast(frame)
         if fast is None or frame is None:
             return None
@@ -190,13 +204,15 @@ class RhythmVision:
             listen_score = self._match_masked_roi(frame, LISTEN_BANNER_ROI, self._listen_tpl)
             if listen_score >= BANNER_MATCH_THRESHOLD:
                 return BannerHit("LISTEN", listen_score)
-            return None
-        listen_score = self._match_masked_roi(frame, LISTEN_BANNER_ROI, self._listen_tpl)
-        if listen_score >= BANNER_MATCH_THRESHOLD:
-            return BannerHit("LISTEN", listen_score)
-        play_score = self._match_masked_roi(frame, PLAY_BANNER_ROI, self._play_tpl)
-        if play_score >= BANNER_MATCH_THRESHOLD:
-            return BannerHit("PLAY", play_score)
+        else:
+            listen_score = self._match_masked_roi(frame, LISTEN_BANNER_ROI, self._listen_tpl)
+            if listen_score >= BANNER_MATCH_THRESHOLD:
+                return BannerHit("LISTEN", listen_score)
+            play_score = self._match_masked_roi(frame, PLAY_BANNER_ROI, self._play_tpl)
+            if play_score >= BANNER_MATCH_THRESHOLD:
+                return BannerHit("PLAY", play_score)
+        if self._ocr_banner_confirms(runtime, frame, fast):
+            return BannerHit(fast, 0.75)
         return None
 
     def extract_host_crop(self, frame: np.ndarray | None) -> np.ndarray | None:
@@ -640,15 +656,15 @@ def run_rhythm_session(
                         next_note_idx = 0
                         rounds += 1
                         if log_fn is not None:
-                            seq = "".join(n.key for n in pending_notes) or "(无)"
+                            seq = "".join(n.key for n in pending_notes) or "(none)"
                             offs = ",".join(
                                 f"{n.key}@{n.offset:.2f}{'r' if n.kind == 'RETRIG' else ''}"
                                 for n in pending_notes
                             )
                             detail_suffix = f" [{offs}]" if offs else ""
                             log_fn(
-                                f"节奏挑战第 {rounds} 轮：识别到 {seq}"
-                                f"（小节 {bar_dur:.2f}s，{eff_fps:.0f}fps{detail_suffix}）。"
+                                f"Rhythm Challenge round {rounds} : detected {seq}"
+                                f" (measure {bar_dur:.2f}s, {eff_fps:.0f}fps{detail_suffix})."
                             )
                     else:
                         pending_notes = []

@@ -19,9 +19,60 @@ from ok.child_session.protocol import AgentError
 from src.core.fish_rarity import ALL_KNOWN_FISH_NAMES, normalize_fish_lookup_name
 from src.vision.paths import vision_path
 
-BAG_FULL_KEYWORDS = ("背包已满", "背包空间不足", "背包满了", "鱼竿损坏", "工具耐久", "鱼饵不足", "没有鱼饵")
-NO_STAMINA_KEYWORDS = ("没有力气", "无法使用工具", "食用食物", "体力不足", "饱食度不足")
-REJECT_CAST_KEYWORDS = ("离水面近一点", "无法钓鱼", "不可钓鱼", "不能钓鱼", "太远")
+BAG_FULL_KEYWORDS = (
+    "背包已满",
+    "背包空间不足",
+    "背包满了",
+    "鱼竿损坏",
+    "工具耐久",
+    "鱼饵不足",
+    "没有鱼饵",
+    "Bag full",
+    "Backpack full",
+    "Inventory full",
+    "Inventory is full",
+    "Bag is full",
+    "Not enough space",
+    "No inventory space",
+    "Rod broken",
+    "Fishing rod broken",
+    "Tool durability",
+    "Not enough bait",
+    "Out of bait",
+    "No bait",
+)
+NO_STAMINA_KEYWORDS = (
+    "没有力气",
+    "无法使用工具",
+    "食用食物",
+    "体力不足",
+    "饱食度不足",
+    "No stamina",
+    "Out of stamina",
+    "Not enough stamina",
+    "No energy",
+    "Out of energy",
+    "Too tired",
+    "Unable to use tool",
+    "Cannot use tool",
+    "Eat food",
+    "Stamina depleted",
+    "Low stamina",
+)
+REJECT_CAST_KEYWORDS = (
+    "离水面近一点",
+    "无法钓鱼",
+    "不可钓鱼",
+    "不能钓鱼",
+    "太远",
+    "Move closer to the water",
+    "Get closer to the water",
+    "Too far from the water",
+    "Too far",
+    "Cannot fish here",
+    "Can't fish here",
+    "Unable to fish",
+)
 BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击任意处领取奖励",
     "点击任意位置领取奖励",
@@ -32,6 +83,16 @@ BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击任意位置继续",
     "点击任意处继续",
     "点击继续",
+    "Click anywhere to claim",
+    "Tap anywhere to claim",
+    "Click to claim",
+    "Tap to claim",
+    "Click anywhere to continue",
+    "Tap anywhere to continue",
+    "Click to continue",
+    "Tap to continue",
+    "Click the screen to continue",
+    "Tap the screen to continue",
 )
 BLOCKING_OVERLAY_TITLE_KEYWORDS = (
     "种星月卡每日福利",
@@ -39,8 +100,33 @@ BLOCKING_OVERLAY_TITLE_KEYWORDS = (
     "每日福利",
     "获得物品",
     "恭喜获得",
+    "Monthly Card",
+    "Starlight Card",
+    "Daily Reward",
+    "Daily Benefits",
+    "Item Obtained",
+    "Obtained Item",
+    "Reward Obtained",
+    "Obtained",
+    "Congratulations",
 )
-BLOCKING_OVERLAY_FORBID_KEYWORDS = ("购买", "续费", "充值", "前往", "退出游戏", "确定退出")
+BLOCKING_OVERLAY_FORBID_KEYWORDS = (
+    "购买",
+    "续费",
+    "充值",
+    "前往",
+    "退出游戏",
+    "确定退出",
+    "Purchase",
+    "Buy",
+    "Renew",
+    "Top Up",
+    "Go Now",
+    "Go To",
+    "Exit Game",
+    "Quit Game",
+    "Confirm Exit",
+)
 
 CENTER_TOAST_ROI = (260, 110, 760, 250)
 BLOCKING_PROMPT_ROI = (360, 620, 560, 95)
@@ -58,16 +144,40 @@ DIALOGUE_CATCH_MIN_OCR_SCORE = 0.65
 
 MAX_EAT_ATTEMPTS = 2
 
-_BRACKET_NAME_RE = re.compile(r"[「『【《]([^」』】》\s]{2,12})[」』】》]")
-_LEADING_PREFIX_RE = re.compile(r"^(?:恭喜)?(?:获得了?|钓到了?|钓上了?|捕获了?|[+＋]\s*\d+)\s*")
-_TRAILING_QTY_RE = re.compile(r"\s*(?:[xX×*＋+]\s*\d+|\d+\s*[条尾个只份])+$")
-_RADIANT_SUFFIX_RE = re.compile(r"(?:的?焕彩个体|[（(\[【·•\s]+焕彩[）)\]】]?|焕彩$).*$")
+_BRACKET_NAME_RE = re.compile(r"[「『【《]([^」』】》\s]{2,40})[」』】》]")
+_LEADING_PREFIX_RE = re.compile(
+    r"^(?:(?:恭喜)?(?:获得了?|钓到了?|钓上了?|捕获了?|[+＋]\s*\d+)\s*"
+    r"|(?:congrat(?:ulation)?s?[!！.,\s]*)?(?:you\s+)?(?:caught|obtained|received|got|reeled\s+in|hooked|landed)\s+"
+    r"(?:a\s+|an\s+|the\s+)?)",
+    re.IGNORECASE,
+)
+_TRAILING_QTY_RE = re.compile(
+    r"\s*(?:[xX×*＋+]\s*\d+|\d+\s*(?:[条尾个只份]|pcs?|pieces?))+$",
+    re.IGNORECASE,
+)
+_RADIANT_SUFFIX_RE = re.compile(
+    r"(?:的?焕彩个体|[（(\[【·•\s]+焕彩[）)\]】]?|焕彩$"
+    r"|\s*[\(\[]?\s*Radiant(?:\s+(?:Fish|Individual|Variant))?\s*[\)\]]?\s*$).*$",
+    re.IGNORECASE,
+)
+_RADIANT_PREFIX_RE = re.compile(r"^(?:Radiant|Shiny|Gleaming)\s+", re.IGNORECASE)
 _DIALOGUE_TAIL_NAME_RE = re.compile(
     r"(?:第一次钓到了|钓到了|钓上了|捕获了|竟然是少见的|是少见的|……是)[^。！？!\n]{0,32}?(?:的|是)([\u4e00-\u9fff]{2,10})(?:[。！？!\s]|$)"
 )
-_NON_NAME_CHARS_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9·•\-]")
+_DIALOGUE_TAIL_NAME_EN_RE = re.compile(
+    r"(?:first\s+time\s+(?:catching|caught)|you\s+caught|caught|reeled\s+in|hooked|landed|"
+    r"is\s+a\s+rare|rare|new\s+fish)[^.!?\n]{0,24}?\b(?:a|an|the)?\s*"
+    r"([A-Za-z][A-Za-z' -]{1,38}?)(?:[.!?]|$)",
+    re.IGNORECASE,
+)
+_NON_NAME_CHARS_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9·•\-' ]")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-_RADIANT_KEYWORDS = ("焕彩个体", "焕发了新光彩", "焕彩")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
+_LEADING_ARTICLE_RE = re.compile(r"^(?:a|an|the)\s+", re.IGNORECASE)
+_GENERIC_CATCH_LABELS = frozenset(
+    {"fish", "radiant fish", "item", "reward", "item obtained", "obtained item", "reward obtained", "obtained"}
+)
+_RADIANT_KEYWORDS = ("焕彩个体", "焕发了新光彩", "焕彩", "Radiant", "Shiny", "Gleaming")
 _HARVEST_IGNORE_SUBSTRINGS = (
     "点击",
     "继续",
@@ -92,6 +202,36 @@ _HARVEST_IGNORE_SUBSTRINGS = (
     "培育",
     "鲜花",
     "焕彩",
+    "Click",
+    "Tap",
+    "Continue",
+    "Screen",
+    "Backpack",
+    "Bag",
+    "Stamina",
+    "Energy",
+    "Tool",
+    "Food",
+    "Cook",
+    "Shake Tree",
+    "New Record",
+    "Size",
+    "cm",
+    "Field Guide",
+    "Footprints",
+    "EXP",
+    "Experience",
+    "First Time",
+    "Quest",
+    "Task",
+    "Grow",
+    "Flower",
+    "Radiant",
+    "Item Obtained",
+    "Obtained Item",
+    "Reward Obtained",
+    "Congratulations",
+    "Obtained",
 )
 
 
@@ -105,22 +245,54 @@ class CatchOcrResult:
 
 def is_radiant_catch_text(texts: Iterable[str]) -> bool:
     """Return True when catch OCR lines indicate a radiant (`焕彩`) individual."""
-    joined = "".join(t.strip() for t in texts if isinstance(t, str) and t.strip())
+    joined = "".join(t.strip() for t in texts if isinstance(t, str) and t.strip()).casefold()
     if not joined:
         return False
-    return any(kw in joined for kw in _RADIANT_KEYWORDS)
+    return any(kw.casefold() in joined for kw in _RADIANT_KEYWORDS)
+
+
+def _clean_candidate(text: str) -> str:
+    cleaned = _NON_NAME_CHARS_RE.sub("", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if _CJK_RE.search(cleaned):
+        cleaned = cleaned.replace(" ", "")
+    else:
+        cleaned = _LEADING_ARTICLE_RE.sub("", cleaned).strip()
+    return cleaned
+
+
+def _is_valid_name_candidate(candidate: str) -> bool:
+    if not candidate:
+        return False
+    low = candidate.casefold()
+    if low in _GENERIC_CATCH_LABELS:
+        return False
+    if any(bad.casefold() in low for bad in _HARVEST_IGNORE_SUBSTRINGS):
+        return False
+    if _CJK_RE.search(candidate):
+        return 2 <= len(candidate) <= 10
+    return 2 <= len(candidate) <= 40 and bool(_LATIN_WORD_RE.search(candidate))
+
+
+def _strip_radiant_markers(text: str) -> tuple[str, bool]:
+    line = _RADIANT_PREFIX_RE.sub("", text or "").strip()
+    is_radiant = line != (text or "").strip()
+    core = _RADIANT_SUFFIX_RE.sub("", line).strip()
+    return (core, is_radiant)
 
 
 def _match_known_fish_in_text(text: str, *, prefer_rightmost: bool = True) -> str | None:
-    """Match an official 《星布谷地》 fish name inside `text` (rightmost & longest wins)."""
+    """Match an official fish name inside `text` (rightmost & longest wins, case-insensitive)."""
     if not text:
         return None
     normalized = normalize_fish_lookup_name(text) if len(text) <= 12 else text
     if normalized in ALL_KNOWN_FISH_NAMES:
         return normalized
+    low_text = text.casefold()
     best: tuple[int, int, str] | None = None
     for candidate in ALL_KNOWN_FISH_NAMES:
-        pos = text.rfind(candidate) if prefer_rightmost else text.find(candidate)
+        low_candidate = candidate.casefold()
+        pos = low_text.rfind(low_candidate) if prefer_rightmost else low_text.find(low_candidate)
         if pos < 0:
             continue
         end_pos = pos + len(candidate)
@@ -137,80 +309,100 @@ def extract_catch_info(texts: Iterable[str], *, dialogue_only: bool = False) -> 
         return CatchOcrResult()
 
     is_radiant = is_radiant_catch_text(lines)
-    joined = "".join(lines)
+    joined = " ".join(lines)
     joined_spaced = " ".join(lines)
 
     # Strip trailing radiant phrase so the fish species name sits directly at the tail.
     core = _RADIANT_SUFFIX_RE.sub("", joined)
+    core = _RADIANT_PREFIX_RE.sub("", core).strip()
 
     if dialogue_only:
-        # 1. Exact catalog match on real 《星布谷地》 catch dialogues (handles descriptive modifiers
-        #    like "第一次钓到了和海里的鲷鱼有点像的罗非鱼" and "……草鱼的焕彩个体").
+        # 1. Exact catalog match on catch dialogues (handles descriptive modifiers).
+        low_joined = joined.casefold()
         has_catch_cue = any(
-            cue in joined
-            for cue in ("钓到了", "钓上了", "捕获了", "上钩了", "焕发了新光彩", "焕彩个体", "少见的")
+            cue.casefold() in low_joined
+            for cue in (
+                "钓到了",
+                "钓上了",
+                "捕获了",
+                "上钩了",
+                "焕发了新光彩",
+                "焕彩个体",
+                "少见的",
+                "caught",
+                "reeled in",
+                "hooked",
+                "landed",
+                "first time catching",
+                "new fish",
+                "rare",
+                "radiant",
+            )
         )
         if has_catch_cue or is_radiant:
             known = _match_known_fish_in_text(core, prefer_rightmost=True)
             if known:
                 return CatchOcrResult(name=known, is_radiant=is_radiant)
 
-        # 2. Bracketed fallback (e.g. 「红鲤鱼」).
+        # 2. Bracketed fallback.
         bracket_match = _BRACKET_NAME_RE.search(joined_spaced)
         if bracket_match:
-            candidate = _NON_NAME_CHARS_RE.sub("", bracket_match.group(1))
-            if (
-                (2 <= len(candidate) <= 10 and _CJK_RE.search(candidate))
-                and (not any(bad in candidate for bad in _HARVEST_IGNORE_SUBSTRINGS))
-            ):
+            candidate = _clean_candidate(bracket_match.group(1))
+            if _is_valid_name_candidate(candidate):
                 return CatchOcrResult(name=candidate, is_radiant=is_radiant)
 
-        # 3. Future-species clause-tail fallback for descriptive sentences not yet in static catalog.
+        # 3. Future-species clause-tail fallback for descriptive sentences not yet in the catalog.
         tail_match = _DIALOGUE_TAIL_NAME_RE.search(core)
         if tail_match:
-            candidate = _NON_NAME_CHARS_RE.sub("", tail_match.group(1))
-            if (
-                (2 <= len(candidate) <= 10 and _CJK_RE.search(candidate))
-                and (not any(bad in candidate for bad in _HARVEST_IGNORE_SUBSTRINGS))
-            ):
+            candidate = _clean_candidate(tail_match.group(1))
+            if _is_valid_name_candidate(candidate):
+                return CatchOcrResult(name=candidate, is_radiant=is_radiant)
+        tail_en_match = _DIALOGUE_TAIL_NAME_EN_RE.search(core)
+        if tail_en_match:
+            candidate = _clean_candidate(tail_en_match.group(1))
+            if _is_valid_name_candidate(candidate):
                 return CatchOcrResult(name=candidate, is_radiant=is_radiant)
 
         # 4. Short prefix-stripped fallback.
         for raw in lines:
-            if _LEADING_PREFIX_RE.search(raw) is None:
+            raw_core, line_radiant = _strip_radiant_markers(raw)
+            is_radiant = is_radiant or line_radiant
+            if _LEADING_PREFIX_RE.search(raw_core) is None:
                 continue
-            cleaned = _RADIANT_SUFFIX_RE.sub("", raw)
+            cleaned = _RADIANT_SUFFIX_RE.sub("", raw_core)
             cleaned = _LEADING_PREFIX_RE.sub("", cleaned)
             cleaned = _TRAILING_QTY_RE.sub("", cleaned)
-            cleaned = _NON_NAME_CHARS_RE.sub("", cleaned)
-            if (2 <= len(cleaned) <= 10 and _CJK_RE.search(cleaned)) and (
-                not any(bad in cleaned for bad in _HARVEST_IGNORE_SUBSTRINGS)
-            ):
+            cleaned = _clean_candidate(cleaned)
+            if _is_valid_name_candidate(cleaned):
                 return CatchOcrResult(name=cleaned, is_radiant=is_radiant)
         return CatchOcrResult(name=None, is_radiant=is_radiant)
 
-    # Non-dialogue (left-side gain toast): bracket -> exact/alias known fish -> cleaned text.
+    # Non-dialogue (gain toast): bracket -> exact/alias known fish -> cleaned text.
     bracket_match = _BRACKET_NAME_RE.search(joined_spaced)
     if bracket_match:
-        candidate = _NON_NAME_CHARS_RE.sub("", bracket_match.group(1))
-        if (2 <= len(candidate) <= 10 and _CJK_RE.search(candidate)) and (
-            not any(bad in candidate for bad in _HARVEST_IGNORE_SUBSTRINGS)
-        ):
+        candidate = _clean_candidate(bracket_match.group(1))
+        if _is_valid_name_candidate(candidate):
             return CatchOcrResult(name=candidate, is_radiant=is_radiant)
 
+    known = _match_known_fish_in_text(core, prefer_rightmost=True) or _match_known_fish_in_text(
+        joined_spaced, prefer_rightmost=True
+    )
+    if known:
+        return CatchOcrResult(name=known, is_radiant=is_radiant)
+
     for raw in lines:
-        cleaned = _RADIANT_SUFFIX_RE.sub("", raw)
+        raw_core, line_radiant = _strip_radiant_markers(raw)
+        is_radiant = is_radiant or line_radiant
+        cleaned = _RADIANT_SUFFIX_RE.sub("", raw_core)
         cleaned = _LEADING_PREFIX_RE.sub("", cleaned)
         cleaned = _TRAILING_QTY_RE.sub("", cleaned)
-        cleaned = _NON_NAME_CHARS_RE.sub("", cleaned)
+        cleaned = _clean_candidate(cleaned)
         if not cleaned:
             continue
         norm = normalize_fish_lookup_name(cleaned)
         if norm in ALL_KNOWN_FISH_NAMES:
             return CatchOcrResult(name=norm, is_radiant=is_radiant)
-        if not (2 <= len(cleaned) <= 10) or not _CJK_RE.search(cleaned):
-            continue
-        if any(bad in cleaned for bad in _HARVEST_IGNORE_SUBSTRINGS):
+        if not _is_valid_name_candidate(cleaned):
             continue
         return CatchOcrResult(name=cleaned, is_radiant=is_radiant)
     return CatchOcrResult(name=None, is_radiant=is_radiant)
@@ -499,12 +691,12 @@ def format_harvest_summary(
     parts: list[str] = []
     for name, cnt in sorted(counts.items(), key=_sort_key):
         tier = resolve_fish_rarity(name, rarity_hints.get(name))
-        badge = "[金]" if tier == "gold" else ("[紫]" if tier == "purple" else "")
+        badge = "[Gold]" if tier == "gold" else ("[Purple]" if tier == "purple" else "")
         parts.append(f"{name}{badge} ×{cnt}")
-    body = "、".join(parts)
+    body = ", ".join(parts)
     named_total = sum(counts.values())
     if total_catches > named_total:
-        return f"{body}（未识别名称 ×{total_catches - named_total}）"
+        return f"{body} (unidentified name ×{total_catches - named_total})"
     return body
 
 
@@ -1939,13 +2131,31 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
     lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
     if not lines:
         return None
-    joined = "".join(lines)
-    if any(bad in joined for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
+    joined = " ".join(lines).casefold()
+    if any(kw.casefold() in joined for kw in BLOCKING_OVERLAY_FORBID_KEYWORDS):
         return None
-    if any(kw in joined for kw in ("种星月卡每日福利", "种星月卡", "点击任意处领取奖励", "点击任意位置领取奖励", "点击任意处领取", "点击屏幕领取")):
+    if any(
+        kw.casefold() in joined
+        for kw in (
+            "种星月卡每日福利",
+            "种星月卡",
+            "月卡每日福利",
+            "Monthly Card",
+            "Starlight Card",
+            "Daily Reward",
+            "Daily Benefits",
+            "点击任意处领取奖励",
+            "点击任意位置领取奖励",
+            "点击任意处领取",
+            "点击屏幕领取",
+            "Click anywhere to claim",
+            "Tap anywhere to claim",
+        )
+    ):
         return "monthly_card"
-    if any(kw in joined for kw in BLOCKING_OVERLAY_PROMPT_KEYWORDS) or any(
-        kw in joined for kw in ("获得物品", "恭喜获得")
+    if any(kw.casefold() in joined for kw in BLOCKING_OVERLAY_PROMPT_KEYWORDS) or any(
+        kw.casefold() in joined
+        for kw in ("获得物品", "恭喜获得", "Item Obtained", "Obtained Item", "Reward Obtained", "Congratulations")
     ):
         return "reward_overlay"
     return None
@@ -1973,7 +2183,7 @@ def dismiss_fishing_blocking_popup(
         if getattr(runtime, "stopped", False) or curr is None:
             break
         if _is_map_blocking(runtime, curr):
-            runtime.log("检测到当前处于 M 大地图界面，跳过弹窗点击避免误点地图。", detail=True)
+            runtime.log("Currently on the M world map; skipping popup clicks to avoid misclicking the map.", detail=True)
             break
         if dismiss_overeat_confirm(runtime, curr):
             dismissed_any = True
@@ -1992,8 +2202,8 @@ def dismiss_fishing_blocking_popup(
 
         runtime.click(*BLOCKING_DISMISS_POINT, post_delay=0.75)
         dismissed_any = True
-        label = "种星月卡每日福利弹窗" if kind == "monthly_card" else "获得物品/提示弹窗"
-        runtime.log(f"检测到{label}遮挡画面，已自动点击领取/关闭并继续挂机。", detail=True)
+        label = "Monthly Starlight Card daily reward popup" if kind == "monthly_card" else "Item reward/prompt popup"
+        runtime.log(f"Detected {label} blocking the screen; clicked claim/close automatically and resumed AFK.", detail=True)
         curr = runtime.capture()
     return (dismissed_any, curr)
 
@@ -2028,7 +2238,7 @@ def ensure_fishing_rod_equipped(
         runtime.sleep(0.35)
         chk = runtime.capture()
         if chk is not None and vision.is_fishing_rod_equipped(chk):
-            runtime.log("检测到当前已处于持竿瞄准/抛竿状态，已自动复位为空闲持竿。", detail=True)
+            runtime.log("Currently aiming or casting with the rod; reset to idle rod hold automatically.", detail=True)
             return True
         if (
             chk is not None
@@ -2039,10 +2249,10 @@ def ensure_fishing_rod_equipped(
             retract_cast_and_wait(runtime, adapter, vision)
             chk = runtime.capture()
             if chk is not None and vision.is_fishing_rod_equipped(chk):
-                runtime.log("检测到当前已处于抛竿/收线状态，已自动收竿复位为手持钓竿。", detail=True)
+                runtime.log("Currently in cast/reel state; retracted automatically back to holding the rod.", detail=True)
                 return True
         if chk is not None and is_active_fn(chk):
-            runtime.log("检测到当前已手持钓竿（处于瞄准/抛竿状态），跳过工具轮盘切换。", detail=True)
+            runtime.log("Already holding the fishing rod in aiming/casting state; skipping tool wheel switching.", detail=True)
             return True
         if chk is not None:
             curr = chk
@@ -2064,7 +2274,7 @@ def ensure_fishing_rod_equipped(
     tool_key = "tool_ring"
 
     def _wheel_open(img: np.ndarray) -> bool:
-        if runtime.find_text(("工具焕新", "工具换新"), roi=WHEEL_BADGE_ROI, frame=img) is not None:
+        if runtime.find_text(("工具焕新", "工具换新", "Tool Refresh", "Tools"), roi=WHEEL_BADGE_ROI, frame=img) is not None:
             return True
         return vision.find_wheel_rod_slot(img) is not None
 
@@ -2073,7 +2283,7 @@ def ensure_fishing_rod_equipped(
             return True
         sx, sy = slot_xy
         label_roi = (max(0, sx - 75), max(0, sy - 95), 150, 68)
-        return runtime.find_text(("钓竿", "鱼竿"), roi=label_roi, frame=img) is not None
+        return runtime.find_text(("钓竿", "鱼竿", "Fishing Rod", "Rod"), roi=label_roi, frame=img) is not None
 
     for _attempt in range(max(1, max_attempts)):
         if runtime.stopped:
@@ -2119,16 +2329,16 @@ def ensure_fishing_rod_equipped(
         after_frame = runtime.capture()
 
         # Fallback if tool-ring acts as a toggle wheel (still open after release): click the rod slot directly.
-        if runtime.find_text(("工具焕新", "工具换新"), roi=WHEEL_BADGE_ROI, frame=after_frame) is not None:
+        if runtime.find_text(("工具焕新", "工具换新", "Tool Refresh", "Tools"), roi=WHEEL_BADGE_ROI, frame=after_frame) is not None:
             runtime.click(int(slot_xy[0]), int(slot_xy[1]), post_delay=0.42)
             after_frame = runtime.capture()
-            if runtime.find_text(("工具焕新", "工具换新"), roi=WHEEL_BADGE_ROI, frame=after_frame) is not None:
+            if runtime.find_text(("工具焕新", "工具换新", "Tool Refresh", "Tools"), roi=WHEEL_BADGE_ROI, frame=after_frame) is not None:
                 runtime.press_key(tool_key, post_delay=0.25)
                 after_frame = runtime.capture()
 
         if vision.is_fishing_rod_equipped(after_frame):
-            runtime.log("检测到当前未手持钓竿，已自动通过工具轮盘切换为钓竿。")
+            runtime.log("Fishing rod not equipped; switched to the fishing rod through the tool wheel automatically.")
             return True
 
-    runtime.log("未能自动切换为钓竿，请确认工具轮盘中已有钓竿或手动切出钓竿后重试。")
+    runtime.log("Could not switch to the fishing rod automatically; make sure a rod is in the tool wheel or equip it manually and retry.")
     return False

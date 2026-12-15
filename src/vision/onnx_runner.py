@@ -50,7 +50,7 @@ def _get_openvino_core() -> Any:
                 _OV_CORE = Core()
                 return _OV_CORE
             except (ImportError, OSError, RuntimeError) as exc:
-                logger.warning(f"OpenVINO 初始化失败，将回退至 OpenCV DNN: {exc}")
+                logger.warning(f"OpenVINO initialization failed; falling back to OpenCV DNN: {exc}")
                 _OV_CORE = None
                 return None
             finally:
@@ -59,7 +59,7 @@ def _get_openvino_core() -> Any:
                 else:
                     os.environ["LOCALAPPDATA"] = prev_local
         except (ImportError, OSError, RuntimeError) as exc:
-            logger.warning(f"OpenVINO 不可用，将回退至 OpenCV DNN: {exc}")
+            logger.warning(f"OpenVINO unavailable; falling back to OpenCV DNN: {exc}")
             _OV_CORE = None
             return None
 
@@ -101,7 +101,7 @@ class OnnxRunner:
                     self._backend = "openvino"
                     return
                 except RuntimeError as exc:
-                    logger.warning(f"OpenVINO 加载 {self.model_path.name} 失败，尝试回退 OpenCV DNN: {exc}")
+                    logger.warning(f"OpenVINO loading {self.model_path.name} failed; trying OpenCV DNN fallback: {exc}")
 
         if hasattr(cv2, "dnn") and hasattr(cv2.dnn, "readNetFromONNX"):
             try:
@@ -111,7 +111,7 @@ class OnnxRunner:
                 self._cv_net = net
                 self._backend = "opencv_dnn"
             except cv2.error as exc:
-                logger.warning(f"OpenCV DNN 加载 {self.model_path.name} 失败: {exc}")
+                logger.warning(f"OpenCV DNN loading {self.model_path.name} failed: {exc}")
 
     @property
     def ready(self) -> bool:
@@ -131,7 +131,7 @@ class OnnxRunner:
             if self._cv_net is not None:
                 self._cv_net.setInput(arr)
                 return np.asarray(self._cv_net.forward(), dtype=np.float32)
-        raise RuntimeError(f"ONNX 模型未就绪: {self.model_path}")
+        raise RuntimeError(f"ONNX model not ready: {self.model_path}")
 
     def close(self) -> None:
         with self._lock:

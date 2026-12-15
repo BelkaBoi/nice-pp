@@ -14,7 +14,7 @@ from src.config import GAME_EXE
 
 
 class GooglePlaySessionError(RuntimeError):
-    """无法安全释放其他会话占用的 Google Play 用户后端。"""
+    """Cannot safely release the Google Play user backend occupied by another session."""
 
 
 def _installation_root() -> Path:
@@ -24,10 +24,10 @@ def _installation_root() -> Path:
             command, _ = winreg.QueryValueEx(key, "")
         arguments = win32api.CommandLineToArgv(command)
         if not arguments or not Path(arguments[0]).is_absolute():
-            raise GooglePlaySessionError("Google Play 协议未注册有效的启动程序，请修复 Google Play 安装")
+            raise GooglePlaySessionError("Google Play URI has no valid launcher registered; repair the Google Play installation")
         return Path(arguments[0]).parent
     except OSError as exc:
-        raise GooglePlaySessionError("无法读取 Google Play 协议注册信息，请检查安装与权限") from exc
+        raise GooglePlaySessionError("Cannot read Google Play URI registration; check the installation and permissions") from exc
 
 
 def _foreign_backends(target_session: int, owner: str, root: Path) -> list[psutil.Process]:
@@ -48,7 +48,7 @@ def _foreign_backends(target_session: int, owner: str, root: Path) -> list[psuti
             # Google Play 首页也会启动虚拟机；只有实际游戏进程才阻止跨会话迁移。
             if name == GAME_EXE.casefold():
                 raise GooglePlaySessionError(
-                    f"会话 {session} 仍有《星布谷地》运行，请先在该会话正常退出后重试"
+                    f"Session {session} still has Petit Planet running; exit it normally in that session and retry"
                 )
             backends.append(process)
         except psutil.NoSuchProcess:
@@ -92,7 +92,7 @@ def prepare_google_play_session(
             except psutil.NoSuchProcess:
                 continue
         if closing and not wait_until(lambda: all(not process.is_running() for process in closing.values())):
-            raise GooglePlaySessionError("其他会话的 Google Play 启动器未退出，已停止本次启动，请稍后重试")
+            raise GooglePlaySessionError("Google Play launcher in another session has not exited; launch stopped, try again later")
         return len(backends)
     except psutil.AccessDenied as exc:
-        raise GooglePlaySessionError("权限不足，无法检查或关闭其他会话的 Google Play 启动器") from exc
+        raise GooglePlaySessionError("Insufficient permissions to check or close the Google Play launcher in other sessions") from exc

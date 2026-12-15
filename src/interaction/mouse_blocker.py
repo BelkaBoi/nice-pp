@@ -153,12 +153,12 @@ class MouseInputBlocker:
             self._thread.start()
             if not self._ready.wait(self.START_TIMEOUT):
                 self.stop()
-                logger.warning("安装物理鼠标保护钩子超时，降级为无锁借光标")
+                logger.warning("Timed out installing physical mouse protection hook; falling back to lock-free cursor borrowing")
                 return False
             if self._error is not None or not self._thread.is_alive():
                 err = self._error
                 self.stop()
-                logger.warning(f"安装物理鼠标保护钩子失败，降级为无锁借光标: {err}")
+                logger.warning(f"Failed to install physical mouse protection hook; falling back to lock-free cursor borrowing: {err}")
                 return False
             return True
 
@@ -235,7 +235,7 @@ class MouseInputBlocker:
                     return 1
             except Exception as err:
                 # 原生回调不能跨 ABI 抛错，保存异常并通知拥有者停止本次借光标操作。
-                logger.exception("物理鼠标保护回调失败")
+                logger.exception("Physical mouse protection callback failed")
                 self._error = err
                 self._stop_event.set()
         return self._user32.CallNextHookEx(None, code, wparam, lparam)
@@ -259,7 +259,7 @@ class MouseInputBlocker:
                 if ret <= 0:
                     break
         except Exception as err:
-            logger.exception("物理鼠标保护线程失败")
+            logger.exception("Physical mouse protection thread failed")
             self._error = err
         finally:
             self._stop_event.set()

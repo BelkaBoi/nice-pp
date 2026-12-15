@@ -30,7 +30,7 @@ def test_agent_uses_relative_raw_input_only_after_child_window_is_ready(monkeypa
     if accepted:
         input_adapter.move_relative(123, 42, -17)
     else:
-        with pytest.raises(OSError, match="相对鼠标"):
+        with pytest.raises(OSError, match="relative mouse input"):
             input_adapter.move_relative(123, 42, -17)
     input_adapter._front.assert_called_once_with(123)
     send.assert_called_once_with(42, -17)

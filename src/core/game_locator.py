@@ -47,12 +47,16 @@ _KNOWN_LAUNCHER_REG_KEYS = (
 # 启动模式中文/英文映射归一化
 _LAUNCH_MODE_ALIASES = {
     "auto": "auto",
+    "auto detect": "auto",
     "自动识别": "auto",
     "google_play": "google_play",
+    "google play launcher": "google_play",
     "google play 启动器": "google_play",
     "launcher": "launcher",
+    "official launcher": "launcher",
     "官方启动器": "launcher",
     "direct": "direct",
+    "launch client directly": "direct",
     "直接启动客户端": "direct",
 }
 

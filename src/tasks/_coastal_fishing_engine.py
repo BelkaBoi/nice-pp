@@ -436,7 +436,7 @@ def _ensure_patrol_sprint(
     vk = str(getattr(sprint_b, "code", _VK_LSHIFT)) if use_binding else _VK_LSHIFT
 
     log_fn = getattr(runtime, "log", None)
-    action_cn = "开启" if want_sprint else "退出"
+    action_cn = "starting" if want_sprint else "stopping"
     bind = sprint_b if use_binding else _LSHIFT_BINDING
     sleeper = wall_time.sleep if sleep_fn is None else sleep_fn
     adapter._down(bind)
@@ -445,7 +445,7 @@ def _ensure_patrol_sprint(
     finally:
         _safe_release_binding(adapter, bind)
     if callable(log_fn):
-        log_fn(f"海岸巡逻自动{action_cn}奔跑（vk={vk}，前台）。", detail=True)
+        log_fn(f"Coastal Patrol auto-{action_cn} sprint (vk={vk}, foreground).", detail=True)
     return now
 
 
@@ -562,17 +562,17 @@ class CoastalFishingEngine:
         self._last_ensure_stamina_released = False
         if not food_vision.ready:
             return (True, 0, frame)
-        food_st = food_vision.inspect(frame)
+        food_st = food_vision.inspect(frame, runtime=runtime)
         if not (food_st.hud_visible and food_st.hunger_zero):
             return (True, 0, frame)
 
         adapter.release()
         self._last_ensure_stamina_released = True
         if not auto_eat:
-            runtime.log("检测到饥饿值为 0 且未开启自动吃食物，海岸巡逻钓鱼安全停止。")
+            runtime.log("Hunger at 0 and auto-eat is disabled; Coastal Patrol Auto-Fishing stopped safely.")
             return (False, 0, frame)
         if not food_st.food_configured:
-            runtime.log("检测到饥饿值为 0，但快捷栏未配置食物，海岸巡逻钓鱼安全停止。")
+            runtime.log("Hunger at 0 but no quick-slot food is configured; Coastal Patrol Auto-Fishing stopped safely.")
             return (False, 0, frame)
 
         ate_ok, eaten_now, latest = perform_safe_eat(
@@ -586,9 +586,9 @@ class CoastalFishingEngine:
         )
         if ate_ok:
             if eaten_now > 0:
-                runtime.log("检测到饥饿值为 0，已自动按 Z 补充食物。", detail=True)
+                runtime.log("Hunger at 0; pressed Z to restore food automatically.", detail=True)
             return (True, eaten_now, latest)
-        runtime.log("连续 2 次按 Z 后饥饿值仍为 0（餐食已耗尽或处于冷却），海岸巡逻钓鱼安全停止。")
+        runtime.log("Hunger is still 0 after pressing Z twice (food exhausted or on cooldown); Coastal Patrol Auto-Fishing stopped safely.")
         return (False, 0, latest)
 
     def _try_fallback_eat(
@@ -607,11 +607,11 @@ class CoastalFishingEngine:
         if adapter is not None:
             adapter.release()
         if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
-            runtime.log(f"{reason}，海岸巡逻钓鱼安全停止。")
+            runtime.log(f"{reason}; Coastal Patrol Auto-Fishing stopped safely.")
             return (False, False, exhausted_recoveries)
-        st_now = food_vision.inspect(ref_frame) if (food_vision.ready and ref_frame is not None) else None
+        st_now = food_vision.inspect(ref_frame, runtime=runtime) if (food_vision.ready and ref_frame is not None) else None
         if st_now is not None and st_now.hud_visible and not st_now.food_configured:
-            runtime.log("检测到角色没有力气且快捷栏未配置食物，海岸巡逻钓鱼安全停止。")
+            runtime.log("Character has no stamina and no quick-slot food is configured; Coastal Patrol Auto-Fishing stopped safely.")
             return (False, False, exhausted_recoveries)
         ref_frame = retract_if_line_still_active(
             runtime, adapter, fishing_vision, ref_frame, retract_fn=retract_cast_and_wait
@@ -635,7 +635,7 @@ class CoastalFishingEngine:
             pre_eat_settle_s=0.12 if adapter is not None else 0.0,
         )
         if not recovered and not runtime.stopped:
-            runtime.log("进食后未能确认体力恢复，海岸巡逻钓鱼安全停止。")
+            runtime.log("Could not confirm stamina recovery after eating; Coastal Patrol Auto-Fishing stopped safely.")
         return (recovered, eaten > 0, next_recoveries)
 
     @staticmethod
@@ -649,7 +649,7 @@ class CoastalFishingEngine:
 
         if not _is_map_open(runtime, frame):
             return False
-        runtime.log("检测到 M 地图意外滞留（OCR 二次确认），优先按 M 键关闭恢复巡逻。", detail=True)
+        runtime.log("Unexpectedly stuck on the M map (OCR double-checked); pressing M to close it and resume patrol.", detail=True)
         runtime.press_key("map", post_delay=0.38)
         if not runtime.stopped:
             after_m = runtime.capture()
@@ -795,9 +795,9 @@ class CoastalFishingEngine:
 
         if not cast_confirmed:
             if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
-                runtime.log("本次抛竿提示距离水面过远，恢复巡逻。", detail=True)
+                runtime.log("This cast reports being too far from the water; resuming patrol.", detail=True)
             else:
-                runtime.log(f"第 {cast_idx} 次抛竿未确认入水，恢复巡逻。", detail=True)
+                runtime.log(f"Cast #{cast_idx} did not confirm water entry; resuming patrol.", detail=True)
             runtime.sleep(0.45)
             return ("miss", None)
 
@@ -875,9 +875,9 @@ class CoastalFishingEngine:
 
         if bite_hit is None and not early_dialogue:
             if escaped_retract:
-                runtime.log(f"第 {cast_idx} 竿落点附近鱼影已游走，提前收竿重寻。", detail=True)
+                runtime.log(f"Cast #{cast_idx}: fish near the landing point swam away; retracting early to search again.", detail=True)
             else:
-                runtime.log(f"第 {cast_idx} 竿等待 {bite_timeout:.0f}s 未咬钩，收竿重寻。", detail=True)
+                runtime.log(f"Cast #{cast_idx} waited {bite_timeout:.0f}s with no bite; retracting to search again.", detail=True)
             outcome = "escaped" if escaped_retract else "miss"
             if retract_cast_and_wait(runtime, adapter, vision) and not runtime.stopped:
                 idle_frame = runtime.capture()
@@ -892,7 +892,7 @@ class CoastalFishingEngine:
         toast_catch_frames: tuple = ()
         if bite_hit is not None:
             runtime.log(
-                f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），自动收线。",
+                f"Cast #{cast_idx}: bite icon detected (scale={bite_hit.scale:.2f}); auto-reeling.",
                 detail=True,
             )
             reel_result = run_reel_loop(
@@ -932,9 +932,9 @@ class CoastalFishingEngine:
                 )
                 caught_name = catch_info.name
                 caught_radiant = catch_info.is_radiant
-            name_tag = f"「{caught_name}」" if caught_name else ""
-            radiant_tag = "【焕彩】" if caught_radiant else ""
-            runtime.log(f"第 {cast_idx} 竿触发新图鉴/渔获气泡{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
+            name_tag = f" [{caught_name}]" if caught_name else ""
+            radiant_tag = " [Radiant]" if caught_radiant else ""
+            runtime.log(f"Cast #{cast_idx}: new encyclopedia/catch bubble triggered{name_tag}{radiant_tag} (red-line control pauses: {red_pauses}).", detail=True)
             for _ in range(8):
                 if runtime.stopped:
                     return ("stopped", None)
@@ -973,12 +973,12 @@ class CoastalFishingEngine:
             self._last_catch_info = (caught_name, catch_rarity, catch_badge_bgr)
             self._last_catch_radiant = caught_radiant
             self._last_catch_new = False
-            name_tag = f"（{caught_name}）" if caught_name else ""
-            radiant_tag = "【焕彩】" if caught_radiant else ""
-            runtime.log(f"第 {cast_idx} 竿成功收竿{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
+            name_tag = f" ({caught_name})" if caught_name else ""
+            radiant_tag = " [Radiant]" if caught_radiant else ""
+            runtime.log(f"Cast #{cast_idx}: catch landed{name_tag}{radiant_tag} (red-line control pauses: {red_pauses}).", detail=True)
             return ("caught", None)
 
-        runtime.log(f"第 {cast_idx} 竿收线未完成（{reel_outcome}），恢复巡逻。", detail=True)
+        runtime.log(f"Cast #{cast_idx}: reeling not finished ({reel_outcome}); resuming patrol.", detail=True)
         return ("miss", None)
 
     @staticmethod
@@ -1206,7 +1206,7 @@ class CoastalFishingEngine:
                 adapter,
                 player_name=cur_name,
                 segment_fn=lambda f: segment_coastal_scene(f, tracker=tracker)[0],
-                label="海岸巡逻自动钓鱼",
+                label="Coastal Patrol Auto-Fishing",
                 **_tracker_px_per_deg_kwargs(tracker),
             )
             if updated_name:
@@ -1324,7 +1324,7 @@ class CoastalFishingEngine:
         desired_offset_px: float,
         tracker: CoastalAdaptiveTracker | None = None,
         close_to_rock: bool = False,
-        label: str = "海岸尽头岩石",
+        label: str = "Coast end rock",
         config: SmoothTurnConfig | None = None,
         step_sleep_s: float = 0.035,
     ) -> tuple[str, bool]:
@@ -1443,8 +1443,8 @@ class CoastalFishingEngine:
             if runtime.stopped or not locked or final_side != servo.new_side or final_side == old_ocean_side:
                 if not runtime.stopped and sent_yaw_dx != 0:
                     runtime.log(
-                        f"平滑掉头未锁定目标侧海面（reason={final_reason or 'unfinished'}，净转 {sent_yaw_dx:+d} dx），"
-                        "先回正视角再回退常规掉头。",
+                        f"Smooth turnaround did not lock sea on target side (reason={final_reason or 'unfinished'}, net turn {sent_yaw_dx:+d} dx); "
+                        "restoring view before falling back to normal turnaround.",
                         detail=True,
                     )
                 return (old_ocean_side, False)
@@ -1496,10 +1496,10 @@ class CoastalFishingEngine:
                 servo.invalidate_lock("post_pitch_verify_failed")
                 final_side = None
                 runtime.log(
-                    f"平滑掉头压俯角复核未通过（post_side={post_side}，obs={obs_chk}，期望={servo.new_side}，"
-                    f"海面 {post_ocean_px}px / {post_ocean_ratio * 100:.1f}%，"
-                    f"前岸={post_has_ahead}，内陆海比={post_inland_ratio:.2f}，前廊水比={post_ahead_water:.2f}，"
-                    f"净转 {sent_yaw_dx:+d} dx），先回正视角再交由常规掉头兜底。",
+                    f"Smooth turnaround pitch-down verification failed (post_side={post_side}, obs={obs_chk}, expected={servo.new_side}, "
+                    f"sea {post_ocean_px}px / {post_ocean_ratio * 100:.1f}%, "
+                    f"ahead coast={post_has_ahead}, inland sea ratio={post_inland_ratio:.2f}, ahead corridor water ratio={post_ahead_water:.2f}, "
+                    f"net turn {sent_yaw_dx:+d} dx); restoring view before normal turnaround fallback.",
                     detail=True,
                 )
                 return (old_ocean_side, False)
@@ -1511,11 +1511,11 @@ class CoastalFishingEngine:
             adapter.release()
 
         elapsed_s = max(0.0, task_time.monotonic() - t0)
-        side_cn = "右侧" if final_side == "right" else "左侧"
-        mode_cn = "平滑回拉" if final_reason.startswith("rollback") else "闭环锁定"
+        side_cn = "right side" if final_side == "right" else "left side"
+        mode_cn = "smooth rollback" if final_reason.startswith("rollback") else "closed-loop lock"
         runtime.log(
-            f"识别{label}，已平滑转向反向岸线"
-            f"（{mode_cn}:{final_reason}，海面位于{side_cn}，净转 {sent_yaw_dx:+d} dx / {servo.step_count} 步，耗时 {elapsed_s:.2f}s）。"
+            f"Detected {label}, smoothly turning to the opposite shoreline"
+            f" ({mode_cn}:{final_reason}, sea is on the {side_cn}, net turn {sent_yaw_dx:+d} dx / {servo.step_count} steps, elapsed {elapsed_s:.2f}s)."
         )
         return (final_side, True)
 
@@ -1533,7 +1533,7 @@ class CoastalFishingEngine:
         adjustments = 0
         net_yaw_dx = 0
         passage_proved = False
-        reason = "未获得连续稳定岸线"
+        reason = "Did not obtain a continuous stable coastline"
         for attempt, _ in enumerate(runtime.task.loop(time_out=1.4, yield_frame=False, raise_if_time_out=False)):
             if runtime.stopped:
                 return False, net_yaw_dx
@@ -1575,7 +1575,7 @@ class CoastalFishingEngine:
                 if probe == "stopped" or runtime.stopped:
                     return False, net_yaw_dx
                 if probe != "done":
-                    reason = f"反向探路受阻（{probe}）"
+                    reason = f"Reverse path blocked ({probe})"
                     break
                 after_probe = runtime.capture()
                 response, forward_px = coastal_forward_progress(frame, after_probe, ocean_side=target_side)
@@ -1588,14 +1588,14 @@ class CoastalFishingEngine:
                     )
                     progress_proved = matched and dy_px > 1.0
                 if not progress_proved:
-                    reason = f"反向探路无可信前进（置信度 {response:.2f}，前向 {forward_px:+.1f}px）"
+                    reason = f"No reliable forward progress on reverse path (confidence {response:.2f}, forward {forward_px:+.1f}px)"
                     break
                 passage_proved = True
                 stable_frames = 0
             elif not aligned:
                 reason = (
-                    f"海侧={side}/{target_side}，前岸={coast.has_ahead_coast}，误差={coast.steer_err_x}，"
-                    f"前廊水比={water:.2f}，内陆海比={coast.inland_ocean_ratio:.2f}"
+                    f"sea side={side}/{target_side}, ahead coast={coast.has_ahead_coast}, error={coast.steer_err_x}, "
+                    f"ahead corridor water ratio={water:.2f}, inland sea ratio={coast.inland_ocean_ratio:.2f}"
                 )
                 # 先容许转镜与压俯角画面收敛，再在已识别的目标岸线内作至多两次轻调。
                 if attempt >= 2 and adjustments < 2 and side == target_side and coast.has_ahead_coast:
@@ -1611,7 +1611,7 @@ class CoastalFishingEngine:
                             adjustments += 1
                             passage_proved = False
             runtime.sleep(0.08)
-        runtime.log(f"石礁掉头复核未稳定：{reason}。", detail=True)
+        runtime.log(f"Rock turnaround verification not stable: {reason}.", detail=True)
         return False, net_yaw_dx
 
     def _try_smooth_turn_with_streak(
@@ -1626,7 +1626,7 @@ class CoastalFishingEngine:
         quick_stall_streak: int,
         tracker: CoastalAdaptiveTracker | None = None,
         backoff_s: float = _SMOOTH_TURN_BACKOFF_S,
-        label: str = "海岸尽头障碍",
+        label: str = "Coast end obstacle",
         config: SmoothTurnConfig | None = None,
     ) -> tuple[str, str, int]:
         """按 9s 连续卡阻规则分流平滑掉头与常规升级脱困，返回 `(outcome, new_side, next_streak)`。
@@ -1638,7 +1638,7 @@ class CoastalFishingEngine:
         next_streak = _next_quick_stall_streak(walk_time, last_turnaround_walk, quick_stall_streak)
         if next_streak >= 1:
             runtime.log(
-                f"9s 内连续卡阻（第 {next_streak} 阶），跳过平滑掉头并直接升级常规脱困。",
+                f"Continuous stall within 9s (stage {next_streak}); skipping smooth turnaround and escalating to normal recovery directly.",
                 detail=True,
             )
             return ("fallback", ocean_side, next_streak)
@@ -2200,13 +2200,13 @@ class CoastalFishingEngine:
                 and post_coast.inland_ocean_ratio < 0.18
                 and not analyze_rock_obstacle(post_frame, ocean_mask=post_ocean).detected
             )
-        side_cn = "右侧" if new_side == "right" else "左侧"
+        side_cn = "right side" if new_side == "right" else "left side"
         if not self._last_turnaround_found_coast:
-            runtime.log("掉头环顾暂未看到深海，准备启动绕障寻海恢复。", detail=True)
+            runtime.log("No deep sea visible during turnaround look-around; preparing obstacle bypass sea recovery.", detail=True)
         elif recovery_level > 0:
-            runtime.log(f"检测到死角反复受阻，已升级脱困并掉头沿反方向继续巡逻（海面位于{side_cn}）。")
+            runtime.log(f"Repeated blockage in dead end; escalated recovery and turning around to patrol the opposite direction (sea on the {side_cn}).")
         else:
-            runtime.log(f"检测到海岸尽头或障碍，已掉头沿反方向继续巡逻（海面位于{side_cn}）。")
+            runtime.log(f"Coast end or obstacle detected; turned around to patrol the opposite direction (sea on the {side_cn}).")
         return new_side
 
     def _return_seaward_after_bypass(
@@ -2609,31 +2609,31 @@ class CoastalFishingEngine:
 
         if not patrol_only:
             if not fishing_vision.bite_ready:
-                runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动海岸巡逻钓鱼。")
+                runtime.log("Missing bite icon template resource/image/fishing/bite_icon.png; Coastal Patrol Auto-Fishing cannot start.")
                 return False
             if not coastal_vision.reticle_ready:
-                runtime.log("缺少抛竿落点模板 resource/image/fishing/cast_bobber_*.png，无法启动海岸巡逻钓鱼。")
+                runtime.log("Missing cast landing templates resource/image/fishing/cast_bobber_*.png; Coastal Patrol Auto-Fishing cannot start.")
                 return False
 
         if patrol_only:
             profile_label = {
-                "contour_2d": "方案一：2D 距离场等高线纯追踪（智能弯道控速）",
-                "contour_2d_walk": "方案一：2D 距离场等高线纯追踪（纯步行）",
-                "current": "原一维扫描线（含自动奔跑）",
-                "no_sprint": "原一维扫描线（关闭自动奔跑，纯步行）",
-                "v0118": "v0.1.18 规则（纯步行 + 原版转向 + 分层内陆绕障）",
-                "v0117": "完全 v0.1.17 原版巡逻与绕行规则（纯步行）",
+                "contour_2d": "Profile 1: 2D distance-field contour pure pursuit (smart corner speed control)",
+                "contour_2d_walk": "Profile 1: 2D distance-field contour pure pursuit (walking only)",
+                "current": "Original 1D scan line (with auto-sprint)",
+                "no_sprint": "Original 1D scan line (auto-sprint off, walking only)",
+                "v0118": "v0.1.18 rules (walking + original steering + layered inland bypass)",
+                "v0117": "Full v0.1.17 original patrol and bypass rules (walking only)",
             }[patrol_profile]
-            runtime.log(f"开始海岸巡逻跑图测试（仅绕海跑图、不钓鱼；规则：{profile_label}）……")
+            runtime.log(f"Starting Coastal Patrol route test (patrol only, no fishing; profile: {profile_label})...")
         else:
-            target_note = "无限巡逻" if max_catches == 0 else f"目标 {max_catches} 条"
+            target_note = "Unlimited patrol" if max_catches == 0 else f"Target {max_catches} fish"
             quality_note = (
-                " + 仅钓金边高品质鱼"
+                " + golden-rim high-quality fish only"
                 if target_quality == "gold_only"
-                else (" + 优先金边高品质鱼" if target_quality == "gold_priority" else "")
+                else (" + prioritize golden-rim high-quality fish" if target_quality == "gold_priority" else "")
             )
-            eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
-            runtime.log(f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 落点闭环瞄准{quality_note}{eat_note}）……")
+            eat_note = " + auto-eat at zero hunger" if (auto_eat and food_vision.ready) else ""
+            runtime.log(f"Starting Coastal Patrol Auto-Fishing ({target_note}; top-down coastline patrol + closed-loop landing aim{quality_note}{eat_note})...")
 
         fwd_b = adapter.bindings.get("forward")
 
@@ -2761,7 +2761,7 @@ class CoastalFishingEngine:
                         meta={"sub_event": "lost_coast_abort", "frame_kind": "patrol", "ocean_side": ocean_side},
                         priority=True,
                     )
-                    runtime.log("掉头后视野内仍未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
+                    runtime.log("Sea still not found in view after turning around; Coastal Patrol stopped safely to avoid getting stuck on an obstacle.")
                     return False
                 else:
                     return False
@@ -2795,7 +2795,7 @@ class CoastalFishingEngine:
             *,
             sample_frame=None,
             backoff_s: float = _SMOOTH_TURN_BACKOFF_S,
-            label: str = "海岸尽头障碍",
+            label: str = "Coast end obstacle",
             verify_rock: bool = False,
         ) -> bool:
             nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
@@ -2837,7 +2837,7 @@ class CoastalFishingEngine:
                     if runtime.stopped:
                         return False
                     if not verified or new_side == ocean_side:
-                        runtime.log("石礁平滑转向尚未形成可行走反向岸线，回正视角并升级脱困一次。", detail=True)
+                        runtime.log("Smooth rock turn did not form a walkable reverse shoreline; recentered view and escalated recovery once.", detail=True)
                         self._unwind_yaw(runtime, self._last_smooth_turn_net_yaw_dx + adjust_dx)
                         if runtime.stopped:
                             return False
@@ -2900,13 +2900,13 @@ class CoastalFishingEngine:
                         matched_startup_frame = scan_frame
                         break
             if ocean_side is None and allow_start_map_return and not runtime.stopped:
-                runtime.log("开局原地 360° 未识别到深海（已显式开启开局地图返海），尝试定位并返回海边……", detail=True)
+                runtime.log("No deep sea detected in a 360° turn at start (initial map return explicitly enabled); trying to locate and return to the beach...", detail=True)
                 map_side, map_ok, updated_name = return_to_coast_via_map(
                     runtime,
                     adapter,
                     player_name=self._cached_player_name,
                     segment_fn=lambda f: segment_coastal_scene(f, tracker=adaptive_tracker)[0],
-                    label="海岸巡逻自动钓鱼",
+                    label="Coastal Patrol Auto-Fishing",
                     **_tracker_px_per_deg_kwargs(adaptive_tracker),
                 )
                 if updated_name:
@@ -2917,14 +2917,14 @@ class CoastalFishingEngine:
             if ocean_side is None:
                 sampler.submit(init_frame, "ocean_not_found", meta={"frame_kind": "startup"}, priority=True)
                 runtime.log(
-                    "附近未检测到海岸，若当前位于城内或淡水钓点请先前往海边后再启动海岸巡逻"
-                    "（淡水河塘请改用「定点自动钓鱼」，星空街市请使用「星空街市绕桥自动钓鱼」）。"
+                    "No coast detected nearby; if currently in town or at a freshwater spot, go to the beach before starting Coastal Patrol"
+                    " (use Spot Auto-Fishing for freshwater ponds; use Galactic Bazaar Bridge Auto-Fishing in the Galactic Bazaar)."
                 )
                 return False
             ever_saw_coast = True
             sampler.submit(matched_startup_frame, "startup_ocean", meta={"frame_kind": "startup", "ocean_side": ocean_side})
-            side_cn = "左侧" if ocean_side == "left" else "右侧"
-            runtime.log(f"已锁定最俯视视角，检测到海面位于画面{side_cn}，开始沿海岸线巡逻。", detail=True)
+            side_cn = "left side" if ocean_side == "left" else "right side"
+            runtime.log(f"Top-down view locked; sea detected on the {side_cn} of the screen; starting coastal patrol.", detail=True)
             last_loop_at = task_time.monotonic()
             last_fish_seen_at = last_loop_at
             last_no_fish_hint_at = last_loop_at
@@ -2947,7 +2947,7 @@ class CoastalFishingEngine:
                 if (not patrol_only) and now - last_bag_check_at >= 3.0:
                     last_bag_check_at = now
                     if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None:
-                        runtime.log("检测到背包已满或钓具状态提示，海岸巡逻钓鱼安全停止。")
+                        runtime.log("Backpack full or rod status prompt detected; Coastal Patrol Auto-Fishing stopped safely.")
                         break
 
                 # 2. Dismiss lingering catch/dialogue bubble or "还不是很饿" overeat confirmation choice.
@@ -2976,7 +2976,7 @@ class CoastalFishingEngine:
                         if walking:
                             adapter._up(fwd_b)
                             walking = False
-                        runtime.log("检测到右上角「友邻来电」弹窗，自动按住 Alt 点击挂断恢复巡逻。")
+                        runtime.log("Top-right Neighbor incoming call popup detected; holding Alt to click decline and resume patrol.")
                         runtime.click(call_xy[0], call_xy[1], post_delay=0.45, hold_alt=True)
                         if runtime.stopped:
                             return False
@@ -3061,7 +3061,7 @@ class CoastalFishingEngine:
                             runtime.sleep(0.25)
                             continue
                         retract_attempts += 1
-                        runtime.log("检测到鱼线仍处于抛出状态，先自动收竿再继续巡逻。", detail=True)
+                        runtime.log("Fishing line is still cast; retracting automatically before continuing patrol.", detail=True)
                         retracted = retract_cast_and_wait(
                             runtime, adapter, fishing_vision, timeout_s=2.6, retries=1
                         )
@@ -3088,7 +3088,7 @@ class CoastalFishingEngine:
                 ocean, pier_mask = segment_coastal_scene(frame, tracker=adaptive_tracker)
                 if adaptive_tracker.last_ocean_mode == "ema_tracked" and adaptive_tracker.fallback_streak == 1:
                     runtime.log(
-                        f"当前海面处于光照过渡带，已切换跨帧 EMA 连续追踪（V≈{adaptive_tracker.ema_v:.0f}）。",
+                        f"Sea is in a lighting transition band; switched to cross-frame EMA tracking (V≈{adaptive_tracker.ema_v:.0f}).",
                         detail=True,
                     )
                 sampler.maybe_capture_lighting_shift(frame)
@@ -3151,7 +3151,7 @@ class CoastalFishingEngine:
                                 runtime.log(verify_note, detail=True)
                             if verified_fish is None:
                                 rejected_verify_count += 1
-                                runtime.log("换视角二次确认未见符合条件的鱼影（疑似水面反光或目标游走），继续沿海岸巡逻。", detail=True)
+                                runtime.log("Second-look view found no qualifying fish (likely water glare or target moved away); continuing coastal patrol.", detail=True)
                                 skip_fish_until = task_time.monotonic() + 0.55
                                 prev_motion_frame = None
                                 continue
@@ -3173,9 +3173,9 @@ class CoastalFishingEngine:
                                     gold_meta["ai_conf"] = round(float(best_fish.peak_contrast) / 100.0, 3)
                                 sampler.submit(pre_aim_frame, "gold_fish", meta=gold_meta, priority=True)
 
-                            gold_tag = "金边高品质" if best_fish.is_gold else ""
+                            gold_tag = "golden-rim high-quality " if best_fish.is_gold else ""
                             runtime.log(
-                                f"多视角确认{gold_tag}鱼影（位置 {int(best_fish.cx)},{int(best_fish.cy)}，面积 {best_fish.area_px}），开始闭环瞄准抛竿。",
+                                f"Multi-view confirmed {gold_tag}fish (position {int(best_fish.cx)},{int(best_fish.cy)}, area {best_fish.area_px}); starting closed-loop aiming and casting.",
                                 detail=True,
                             )
                             exhausted_recoveries = 0
@@ -3223,7 +3223,7 @@ class CoastalFishingEngine:
                                         recovery_frame,
                                         auto_eat=auto_eat,
                                         exhausted_recoveries=exhausted_recoveries,
-                                        reason="抛竿时检测到角色没有力气",
+                                        reason="Character has no stamina while casting",
                                         fishing_vision=fishing_vision,
                                         adapter=adapter,
                                         dialogue_detector=detector,
@@ -3235,7 +3235,7 @@ class CoastalFishingEngine:
                                         break
                                     if ate:
                                         eats += 1
-                                    runtime.log("体力已恢复，原地重新确认刚才的鱼影。", detail=True)
+                                    runtime.log("Stamina restored; rechecking the previous fish in place.", detail=True)
                                     refreshed = reacquire_nearby_fish(runtime, best_fish, retry_candidates)
                                     if refreshed is None:
                                         outcome = "target_lost"
@@ -3278,7 +3278,7 @@ class CoastalFishingEngine:
                                         bite_outcome=outcome,
                                         extra_meta=aim_extra_meta,
                                     )
-                                    runtime.log(f"第 {casts} 竿收竿后重新找到附近鱼影，原地补抛。", detail=True)
+                                    runtime.log(f"Cast #{casts}: found a nearby fish after reeling; recasting in place.", detail=True)
                                 best_fish, pre_aim_frame = refreshed
 
                             last_bag_check_at = 0.0
@@ -3294,9 +3294,9 @@ class CoastalFishingEngine:
                                     runtime.move_camera(-verify_yaw, 0)
                                     runtime.sleep(0.08)
                                 if outcome == "stop":
-                                    stop_reason = "体力不足，未能恢复抛竿"
+                                    stop_reason = "Insufficient stamina; could not resume casting"
                                     break
-                                runtime.log("进食后附近未找到原鱼影，继续沿岸搜索。", detail=True)
+                                runtime.log("No original fish found nearby after eating; continuing coastal search.", detail=True)
                                 stall_grace_until = task_time.monotonic() + 2.5
                                 continue
                             if aim_res.status != "hit_cast":
@@ -3398,21 +3398,21 @@ class CoastalFishingEngine:
                 if (not patrol_only) and (now - last_fish_seen_at) >= 45.0 and (now - last_no_fish_hint_at) >= 60.0:
                     last_no_fish_hint_at = now
                     quality_label = {
-                        "all": "全部鱼影",
-                        "gold_priority": "优先金边",
-                        "gold_only": "仅钓金边",
-                    }.get(target_quality, "全部鱼影")
+                        "all": "all fish shadows",
+                        "gold_priority": "golden-rim priority",
+                        "gold_only": "golden-rim only",
+                    }.get(target_quality, "all fish shadows")
                     reject_note = (
-                        f"，近段二次确认过滤 {rejected_verify_count} 次"
+                        f", near-segment double-check filtered {rejected_verify_count} times"
                         if rejected_verify_count > 0
                         else ""
                     )
                     adapt_tag = adaptive_tracker.diagnostic_tag()
-                    adapt_suffix = f"，{adapt_tag}" if adapt_tag else ""
+                    adapt_suffix = f", {adapt_tag}" if adapt_tag else ""
                     runtime.log(
-                        f"已沿海岸巡逻 {int(now - last_fish_seen_at)}s 暂未确认可抛竿鱼影"
-                        f"（当前深海占比 {coast.ocean_ratio * 100:.0f}%，目标策略：{quality_label}{reject_note}{adapt_suffix}）；"
-                        "如附近明显有鱼却走过，请确认已关闭 HDR/画面滤镜、将视角滚轮拉远，并确保位于海边沙滩。"
+                        f"Patrolled coast for {int(now - last_fish_seen_at)}s with no confirmed castable fish"
+                        f" (current deep-sea ratio {coast.ocean_ratio * 100:.0f}%, target strategy: {quality_label}{reject_note}{adapt_suffix}); "
+                        "If fish are clearly visible nearby while it walks past, make sure HDR/screen filters are off, zoom the camera out with the scroll wheel, and stand on a beach by the sea."
                     )
                     sampler.submit(
                         frame,
@@ -3470,12 +3470,12 @@ class CoastalFishingEngine:
                         rock_probe_cooldown_until = task_time.monotonic() + 2.0
                         continue
                     runtime.log(
-                        f"前行通道检测到石礁（实体 {rock_state.area_px}px，近端 {rock_state.near_px}px），停止前进并掉头。"
+                        f"Rock detected in forward path (solid {rock_state.area_px}px, near {rock_state.near_px}px); stopping and turning around."
                     )
-                    if not _turn_with_smooth_fallback(sample_frame=frame, label="前方石礁", verify_rock=True):
-                        stop_reason = "石礁掉头失败"
+                    if not _turn_with_smooth_fallback(sample_frame=frame, label="Rock ahead", verify_rock=True):
+                        stop_reason = "Rock turnaround failed"
                         break
-                    runtime.log("石礁掉头复核通过，前行通道已清空，继续沿反方向巡逻。", detail=True)
+                    runtime.log("Rock turnaround verified; forward path clear, resuming patrol in the opposite direction.", detail=True)
                     rock_turn_cooldown_until = task_time.monotonic() + 2.0
                     continue
                 rock_seen_ticks = 0
@@ -3493,7 +3493,7 @@ class CoastalFishingEngine:
                             adapter._up(fwd_b)
                             walking = False
                         runtime.log(
-                            f"检测到前方木码头（前方像素 {pier_state.ahead_px // 1000}k），主动向内陆绕行避让。",
+                            f"Wooden pier detected ahead (forward pixels {pier_state.ahead_px // 1000}k); actively bypassing inland.",
                             detail=True,
                         )
                         bypassed = self._bypass_pier_obstacle(
@@ -3529,9 +3529,9 @@ class CoastalFishingEngine:
                             place_warned = False
                             prev_motion_frame = None
                             stall_grace_until = task_time.monotonic() + 2.2
-                            runtime.log("已绕过前方码头并回到海岸线，继续同向巡逻。", detail=True)
+                            runtime.log("Bypassed the pier ahead and returned to the coastline; continuing in the same direction.", detail=True)
                             continue
-                        runtime.log("码头内陆绕行受阻，回退为安全掉头。", detail=True)
+                        runtime.log("Inland pier bypass blocked; falling back to a safe turnaround.", detail=True)
                         if not _do_turnaround(sample_frame=frame):
                             break
                         continue
@@ -3592,7 +3592,7 @@ class CoastalFishingEngine:
                                 align_inland_dx = 320 if ocean_side == "left" else -320
                                 runtime.move_camera(align_inland_dx, 0)
                                 runtime.sleep(0.08)
-                            runtime.log("检测到前方远处海面，已直行贴回海岸线继续巡逻。", detail=True)
+                            runtime.log("Distant sea surface detected ahead; walking straight back to the coastline and resuming patrol.", detail=True)
                             continue
                     # Rotate up to ~80-85 deg (4 ticks x 165px; 90 deg ~= 720px) toward the
                     # expected ocean side BEFORE walking forward so 90-deg outward corners swing
@@ -3625,7 +3625,7 @@ class CoastalFishingEngine:
                             lost_coast_ticks = 7
                     if lost_coast_ticks >= 7:
                         lost_coast_ticks = 0
-                        runtime.log("视野内暂未看到深海，正在原地环顾并尝试绕障返回海岸线……", detail=True)
+                        runtime.log("No deep sea visible yet; looking around in place and trying to bypass obstacles back to the coastline...", detail=True)
                         rec_side, rec_ok = self._reacquire_lost_coast(
                             runtime,
                             adapter,
@@ -3645,7 +3645,7 @@ class CoastalFishingEngine:
                             quick_stall_streak = 0
                             stall_grace_until = task_time.monotonic() + 2.0
                             runtime.log(
-                                f"已重新找到海岸线（海面位于{'左侧' if ocean_side == 'left' else '右侧'}），继续巡逻。",
+                                f"Coastline found again (sea on the {'left side' if ocean_side == 'left' else 'right side'}); resuming patrol.",
                                 detail=True,
                             )
                             continue
@@ -3655,7 +3655,7 @@ class CoastalFishingEngine:
                             meta={"sub_event": "lost_coast_abort", "frame_kind": "patrol", "ocean_side": ocean_side},
                             priority=True,
                         )
-                        runtime.log("已偏离海岸较远且周围未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
+                        runtime.log("Drifted far from the coast with no sea found nearby; Coastal Patrol stopped safely to avoid getting stuck on an obstacle.")
                         break
                     # Gently yaw in place toward the expected ocean side to re-acquire shoreline.
                     search_dx = -165 if ocean_side == "left" else 165
@@ -3773,15 +3773,15 @@ class CoastalFishingEngine:
                                     prev_motion_frame = None
                                     stall_grace_until = task_time.monotonic() + 1.8
                                     runtime.log(
-                                        f"向海探路遇内凹浅湾或障碍受阻，已回正并沿内陆分层绕行（第 {bypass_stage} 阶）越过继续巡逻。",
+                                        f"Seaward path blocked by a concave cove or obstacle; recentered and bypassing inland in stages (stage {bypass_stage}); passing it and resuming patrol.",
                                         detail=True,
                                     )
                                     continue
-                            if not _turn_with_smooth_fallback(sample_frame=frame, label="内凹湾或礁石"):
+                            if not _turn_with_smooth_fallback(sample_frame=frame, label="Concave cove or rock"):
                                 break
                         continue
                     if turn_in_place_ticks >= 10:
-                        if not _turn_with_smooth_fallback(sample_frame=frame, label="急弯死角"):
+                        if not _turn_with_smooth_fallback(sample_frame=frame, label="Sharp turn dead end"):
                             break
                         continue
                     runtime.sleep(0.10)
@@ -3890,7 +3890,7 @@ class CoastalFishingEngine:
                             hard_pinned = n_in >= 20 and dy_px <= 12.0 and abs(dx_px) <= 18.0
                             if place_warned or hard_pinned:
                                 runtime.log(
-                                    f"视觉地标持续未前进（{dt_w:.1f}s 内纵向位移 {dy_px:+.0f}px，横向 {dx_px:+.0f}px，匹配 {n_in} 点），触发掉头。",
+                                    f"Visual landmarks show no progress ({dt_w:.1f}s, vertical displacement {dy_px:+.0f}px, horizontal {dx_px:+.0f}px, matches {n_in} points); triggering turnaround.",
                                     detail=True,
                                 )
                                 trigger_turnaround = True
@@ -3929,7 +3929,7 @@ class CoastalFishingEngine:
                             adapter._up(fwd_b)
                             walking = False
                         runtime.log(
-                            f"2D 贴岸绕行木码头受阻（前方像素 {pier_state.ahead_px // 1000}k），切换内陆绕码头避让。",
+                            f"2D shoreline wooden pier bypass blocked (forward pixels {pier_state.ahead_px // 1000}k); switching to inland pier bypass.",
                             detail=True,
                         )
                         bypassed = self._bypass_pier_obstacle(
@@ -3953,7 +3953,7 @@ class CoastalFishingEngine:
                             place_warned = False
                             prev_motion_frame = None
                             stall_grace_until = task_time.monotonic() + 2.2
-                            runtime.log("已绕过前方码头并回到海岸线，继续同向巡逻。", detail=True)
+                            runtime.log("Bypassed the pier ahead and returned to the coastline; continuing in the same direction.", detail=True)
                             continue
                     if (
                         quick_stall_streak == 0
@@ -3998,16 +3998,16 @@ class CoastalFishingEngine:
                                 contour_bump_boost_until = task_time.monotonic() + 3.5
                             if bypass_stage == 1:
                                 runtime.log(
-                                    "贴海前行轻微受阻，已向内陆轻绕一小步越过障碍并继续同向巡逻。",
+                                    "Slight blockage while walking along the sea; stepped slightly inland around the obstacle and continued in the same direction.",
                                     detail=True,
                                 )
                             else:
                                 runtime.log(
-                                    f"检测到前方岸线内凹或较宽障碍，已沿内陆分层绕行（第 {bypass_stage} 阶）越过并回到海岸线继续同向巡逻。",
+                                    f"Concave shoreline or wide obstacle ahead; bypassing inland in stages (stage {bypass_stage}); passed it and returned to the coastline to continue in the same direction.",
                                     detail=True,
                                 )
                             continue
-                    if not _turn_with_smooth_fallback(sample_frame=frame, label="海岸尽头障碍"):
+                    if not _turn_with_smooth_fallback(sample_frame=frame, label="Coast end obstacle"):
                         break
                     continue
 
@@ -4018,8 +4018,8 @@ class CoastalFishingEngine:
             sprint_sync.last_toggled_frame = None
             if stats_tracker is not None:
                 stats_tracker.finish(
-                    status="stopped" if runtime.stopped else ("failed" if stop_reason == "石礁掉头失败" else "completed"),
-                    stop_reason=stop_reason or ("手动停止" if runtime.stopped else ""),
+                    status="stopped" if runtime.stopped else ("failed" if stop_reason == "Rock turnaround failed" else "completed"),
+                    stop_reason=stop_reason or ("Manual stop" if runtime.stopped else ""),
                     casts=casts,
                     catches=catches,
                     gold_catches=gold_catches,
@@ -4036,22 +4036,22 @@ class CoastalFishingEngine:
 
             adapter.release()
 
-        if stop_reason == "石礁掉头失败":
-            runtime.log("石礁掉头未通过岸线核验，已释放输入并停止巡逻。")
+        if stop_reason == "Rock turnaround failed":
+            runtime.log("Rock turnaround failed shoreline verification; releasing inputs and stopping patrol.")
             return False
 
         if patrol_only:
             runtime.log(
-                f"海岸巡逻跑图测试结束：累计步行 {walk_time:.1f}s，折返 {turnarounds} 次，绕过码头 {pier_bypasses} 次。"
+                f"Coastal Patrol route test finished: walked {walk_time:.1f}s, turnarounds {turnarounds}, pier bypasses {pier_bypasses}."
             )
             return True
 
-        gold_note_end = f"（含金边 {gold_catches} 次）" if gold_catches > 0 else ""
-        eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
-        turn_note_end = f"，折返 {turnarounds} 次" if turnarounds > 0 else ""
+        gold_note_end = f" (including golden-rim {gold_catches} times)" if gold_catches > 0 else ""
+        eat_note_end = f", auto-eat {eats} times" if eats > 0 else ""
+        turn_note_end = f", turnarounds {turnarounds} times" if turnarounds > 0 else ""
         harvest_summary = format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
-        harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
+        harvest_note = f"; Catch stats: {harvest_summary}" if harvest_summary else ""
         runtime.log(
-            f"海岸巡逻自动钓鱼结束：共抛竿 {casts} 次，完成收竿 {catches} 次{gold_note_end}{turn_note_end}{eat_note_end}{harvest_note}。"
+            f"Coastal Patrol Auto-Fishing finished: casts {casts}, catches {catches} times{gold_note_end}{turn_note_end}{eat_note_end}{harvest_note}."
         )
         return True

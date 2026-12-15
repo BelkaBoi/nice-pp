@@ -190,7 +190,7 @@ class PPInteraction(PostMessageInteraction):
             return True
         allowed = is_screen_point_clickable(hwnd, abs_x, abs_y, check_work_area=True)
         if not allowed:
-            logger.debug(f"目标点 ({abs_x}, {abs_y}) 超出窗口安全可点击工作区，跳过后台借光标")
+            logger.debug(f"Target point ({abs_x}, {abs_y}) is outside the safe clickable workspace; skipping background cursor borrowing")
         return allowed
 
     def ensure_foreground(self, *, timeout: float = 1.0, rebind_delay: float = _FOREGROUND_REBIND_DELAY_S) -> bool:
@@ -201,7 +201,7 @@ class PPInteraction(PostMessageInteraction):
         if is_foreground(hwnd):
             return True
         if not activate_window(hwnd, timeout=timeout):
-            logger.warning(f"置前游戏窗口失败: hwnd={hwnd}")
+            logger.warning(f"Failed to bring game window to front: hwnd={hwnd}")
             return False
         if rebind_delay > 0:
             time.sleep(rebind_delay)

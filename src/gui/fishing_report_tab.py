@@ -51,19 +51,19 @@ from src.gui.theme_palette import (
     rarity_color,
 )
 
-_WEEKDAYS = ("一", "二", "三", "四", "五", "六", "日")
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 _RARITY_ORDER = {"gold": 3, "purple": 2, "normal": 1, None: 0}
 
 
 def _fmt_duration(seconds: float) -> str:
     sec = max(0, round(seconds))
     if sec < 60:
-        return f"{sec}秒"
+        return f"{sec}s"
     m, s = divmod(sec, 60)
     if m < 60:
-        return f"{m}分{s:02d}秒"
+        return f"{m}m{s:02d}s"
     h, m = divmod(m, 60)
-    return f"{h}小时{m:02d}分"
+    return f"{h}h {m:02d}m"
 
 
 def _fmt_time_hm(iso_str: str) -> str:
@@ -144,7 +144,7 @@ class FishingReportTab(CustomTab):
 
     @property
     def name(self) -> str:
-        return "渔获日报"
+        return "Fishing Report"
 
     @property
     def add_after_default_tabs(self) -> bool:
@@ -156,20 +156,20 @@ class FishingReportTab(CustomTab):
         hdr.setSpacing(10)
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
-        title_col.addWidget(Label("运行统计与渔获日报", "title", self))
-        title_col.addWidget(Label("按游戏 06:00 日切自动归档，涵盖海岸巡逻、街市绕桥、定点钓鱼与常驻提竿", "caption", self))
+        title_col.addWidget(Label("Run Statistics & Fishing Report", "title", self))
+        title_col.addWidget(Label("Archived automatically at the 06:00 game reset; covers Coastal Patrol, Bazaar Bridge, Spot Fishing, and Resident Reeling", "caption", self))
         hdr.addLayout(title_col, 1)
 
         self.view_tabs = TabStrip(look="pill", parent=self)
-        self.view_tabs.add_tab("daily", "渔获日报")
-        self.view_tabs.add_tab("overview", "累计总览")
+        self.view_tabs.add_tab("daily", "Fishing Report")
+        self.view_tabs.add_tab("overview", "Cumulative Overview")
         self.view_tabs.set_current("daily")
         self.view_tabs.current_changed.connect(self._on_view_tab_changed)
         hdr.addWidget(self.view_tabs)
 
-        self.btn_refresh = Button("刷新", variant="secondary", size="small", parent=self)
-        self.btn_export = Button("导出", variant="secondary", size="small", parent=self)
-        self.btn_clear = Button("清空", variant="subtle", size="small", parent=self)
+        self.btn_refresh = Button("Refresh", variant="secondary", size="small", parent=self)
+        self.btn_export = Button("Export", variant="secondary", size="small", parent=self)
+        self.btn_clear = Button("Clear", variant="subtle", size="small", parent=self)
         self.btn_refresh.clicked.connect(self.refresh_data)
         self.btn_export.clicked.connect(self._export_json)
         self.btn_clear.clicked.connect(self._clear_stats)
@@ -194,10 +194,10 @@ class FishingReportTab(CustomTab):
         # 4 张日 KPI
         kpi_grid = QGridLayout()
         kpi_grid.setSpacing(10)
-        self.day_kpi_catches = _MetricCard("当日钓获总数", "green", page)
-        self.day_kpi_rare = _MetricCard("紫·金稀有与焕彩", "purple", page)
-        self.day_kpi_casts = _MetricCard("抛竿与命中效率", "amber", page)
-        self.day_kpi_duration = _MetricCard("钓鱼场次与时长", "green", page)
+        self.day_kpi_catches = _MetricCard("Total Catches Today", "green", page)
+        self.day_kpi_rare = _MetricCard("Purple/Gold Rare & Radiant", "purple", page)
+        self.day_kpi_casts = _MetricCard("Casts & Hit Efficiency", "amber", page)
+        self.day_kpi_duration = _MetricCard("Fishing Sessions & Duration", "green", page)
         kpi_grid.addWidget(self.day_kpi_catches, 0, 0)
         kpi_grid.addWidget(self.day_kpi_rare, 0, 1)
         kpi_grid.addWidget(self.day_kpi_casts, 0, 2)
@@ -222,7 +222,7 @@ class FishingReportTab(CustomTab):
         self.btn_next_month.setFixedWidth(32)
         self.month_lbl = Label("", "strong", self.cal_card)
         self.month_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.btn_today = Button("今天", variant="secondary", size="small", parent=self.cal_card)
+        self.btn_today = Button("Today", variant="secondary", size="small", parent=self.cal_card)
         self.btn_prev_month.clicked.connect(lambda: self._shift_month(-1))
         self.btn_next_month.clicked.connect(lambda: self._shift_month(1))
         self.btn_today.clicked.connect(self._jump_today)
@@ -264,7 +264,7 @@ class FishingReportTab(CustomTab):
         det_hdr.addWidget(self.selected_day_lbl)
         det_hdr.addStretch(1)
         self.day_search_edit = QLineEdit(self.day_detail_card)
-        self.day_search_edit.setPlaceholderText("筛选鱼种名称…")
+        self.day_search_edit.setPlaceholderText("Filter fish names...")
         self.day_search_edit.setFixedWidth(180)
         self.day_search_edit.textChanged.connect(self._render_day_detail)
         det_hdr.addWidget(self.day_search_edit)
@@ -277,13 +277,13 @@ class FishingReportTab(CustomTab):
         self.day_mode_tabs.current_changed.connect(self._on_day_mode_changed)
         det_lay.addWidget(self.day_mode_tabs)
 
-        det_lay.addWidget(Label("鱼种汇总", "caption", self.day_detail_card))
+        det_lay.addWidget(Label("Fish Summary", "caption", self.day_detail_card))
         self.day_chips_box = QWidget(self.day_detail_card)
         self.day_chips_flow = FlowLayout(self.day_chips_box, spacing=6)
         self.day_chips_flow.setContentsMargins(0, 0, 0, 0)
         det_lay.addWidget(self.day_chips_box)
 
-        det_lay.addWidget(Label("当日会话明细", "caption", self.day_detail_card))
+        det_lay.addWidget(Label("Today's Session Details", "caption", self.day_detail_card))
         self.session_list_box = QWidget(self.day_detail_card)
         self.session_list_lay = QVBoxLayout(self.session_list_box)
         self.session_list_lay.setContentsMargins(0, 0, 0, 0)
@@ -303,10 +303,10 @@ class FishingReportTab(CustomTab):
 
         kpi_grid = QGridLayout()
         kpi_grid.setSpacing(10)
-        self.ov_kpi_catches = _MetricCard("累计钓获总数", "green", page)
-        self.ov_kpi_species = _MetricCard("已收录鱼种", "amber", page)
-        self.ov_kpi_rare = _MetricCard("紫·金稀有累计", "purple", page)
-        self.ov_kpi_sessions = _MetricCard("累计钓鱼场次与时长", "green", page)
+        self.ov_kpi_catches = _MetricCard("Total Catches", "green", page)
+        self.ov_kpi_species = _MetricCard("Species Recorded", "amber", page)
+        self.ov_kpi_rare = _MetricCard("Total Purple/Gold Rares", "purple", page)
+        self.ov_kpi_sessions = _MetricCard("Total Sessions & Duration", "green", page)
         kpi_grid.addWidget(self.ov_kpi_catches, 0, 0)
         kpi_grid.addWidget(self.ov_kpi_species, 0, 1)
         kpi_grid.addWidget(self.ov_kpi_rare, 0, 2)
@@ -318,7 +318,7 @@ class FishingReportTab(CustomTab):
         mc_lay = QVBoxLayout(self.mode_compare_card)
         mc_lay.setContentsMargins(16, 14, 16, 14)
         mc_lay.setSpacing(10)
-        mc_lay.addWidget(Label("各钓鱼模式统计对比", "strong", self.mode_compare_card))
+        mc_lay.addWidget(Label("Fishing Mode Comparison", "strong", self.mode_compare_card))
         self.mode_grid = QGridLayout()
         self.mode_grid.setSpacing(10)
         mc_lay.addLayout(self.mode_grid)
@@ -332,22 +332,22 @@ class FishingReportTab(CustomTab):
 
         rk_hdr = QHBoxLayout()
         rk_hdr.setSpacing(8)
-        rk_hdr.addWidget(Label("全周期鱼种排行榜", "strong", self.rank_card))
+        rk_hdr.addWidget(Label("All-Time Fish Ranking", "strong", self.rank_card))
         rk_hdr.addStretch(1)
 
         self.rank_filter_tabs = TabStrip(look="pill", parent=self.rank_card)
-        for fk, fl in (("all", "全部"), ("rare", "紫·金"), ("gold", "金色"), ("purple", "紫色"), ("radiant", "焕彩")):
+        for fk, fl in (("all", "All"), ("rare", "Purple/Gold"), ("gold", "Gold"), ("purple", "Purple"), ("radiant", "Radiant")):
             self.rank_filter_tabs.add_tab(fk, fl)
         self.rank_filter_tabs.set_current("all")
         self.rank_filter_tabs.current_changed.connect(self._on_rank_filter_changed)
         rk_hdr.addWidget(self.rank_filter_tabs)
 
-        self.rank_sort_combo = ComboBox(items=["按数量排序", "按品质排序", "按名称排序"], parent=self.rank_card)
+        self.rank_sort_combo = ComboBox(items=["Sort by Count", "Sort by Rarity", "Sort by Name"], parent=self.rank_card)
         self.rank_sort_combo.currentIndexChanged.connect(lambda _: self._render_overview())
         rk_hdr.addWidget(self.rank_sort_combo)
 
         self.rank_search_edit = QLineEdit(self.rank_card)
-        self.rank_search_edit.setPlaceholderText("搜索鱼种…")
+        self.rank_search_edit.setPlaceholderText("Search fish...")
         self.rank_search_edit.setFixedWidth(160)
         self.rank_search_edit.textChanged.connect(lambda _: self._render_overview())
         rk_hdr.addWidget(self.rank_search_edit)
@@ -422,7 +422,7 @@ class FishingReportTab(CustomTab):
         self._render_overview()
 
     def _render_calendar(self) -> None:
-        self.month_lbl.setText(f"{self._view_year} 年 {self._view_month:02d} 月")
+        self.month_lbl.setText(f"{self._view_year}-{self._view_month:02d}")
         days_map: dict[str, Any] = self._stats.get("days") or {}
         first_wd, num_days = calendar.monthrange(self._view_year, self._view_month)
         today = server_day_key()
@@ -448,7 +448,7 @@ class FishingReportTab(CustomTab):
             has_purple = int(summary.get("purple_catches") or 0) > 0 or any(v == "purple" for v in fish_rar.values())
 
             marker = "★" if has_gold else ("◆" if has_purple else "")
-            btn.setText(f"{day_num}\n{catches}条{marker}" if catches > 0 else f"{day_num}")
+            btn.setText(f"{day_num}\n{catches}{marker}" if catches > 0 else f"{day_num}")
 
             is_sel = day_key == self._selected_day
             is_today = day_key == today
@@ -520,11 +520,11 @@ class FishingReportTab(CustomTab):
         radiant_total = max(radiant_from_summary, sum(fish_radiant.values()))
         eff = f"{(total_catches / total_casts * 100):.0f}%" if total_casts > 0 else "--"
 
-        self.day_kpi_catches.set_values(f"{total_catches} 条", f"共 {len(fish_counts)} 种鱼类")
-        self.day_kpi_rare.set_values(f"{rare_total} 条", f"含焕彩 {radiant_total} 条")
-        self.day_kpi_casts.set_values(f"{total_casts} 竿", f"收竿命中率 {eff}")
-        self.day_kpi_duration.set_values(f"{len(filtered_sessions)} 场", f"总耗时 {_fmt_duration(total_dur)}")
-        self.selected_day_lbl.setText(f"{self._selected_day} 渔获明细")
+        self.day_kpi_catches.set_values(f"{total_catches} catches", f"Total {len(fish_counts)} species")
+        self.day_kpi_rare.set_values(f"{rare_total} catches", f"Incl. Radiant {radiant_total} catches")
+        self.day_kpi_casts.set_values(f"{total_casts} casts", f"Catch rate {eff}")
+        self.day_kpi_duration.set_values(f"{len(filtered_sessions)} sessions", f"Total time {_fmt_duration(total_dur)}")
+        self.selected_day_lbl.setText(f"{self._selected_day} Catch Details")
 
         # 重建鱼种芯片
         for w in self._day_chip_widgets:
@@ -551,7 +551,7 @@ class FishingReportTab(CustomTab):
             self._day_chip_widgets.append(chip)
 
         if not matched_any:
-            empty = QLabel("该日暂无匹配的渔获记录", self.day_chips_box)
+            empty = QLabel("No matching catches for this day", self.day_chips_box)
             empty.setStyleSheet(f"color: {theme.color('text_tertiary').name()}; font-size: 12px;")
             self.day_chips_flow.addWidget(empty)
             self._day_chip_widgets.append(empty)
@@ -563,7 +563,7 @@ class FishingReportTab(CustomTab):
         self._session_rows.clear()
 
         if not filtered_sessions:
-            empty_s = Label("当日无钓鱼会话记录", "caption", self.session_list_box)
+            empty_s = Label("No fishing sessions recorded for this day", "caption", self.session_list_box)
             self.session_list_lay.addWidget(empty_s)
             self._session_rows.append(empty_s)
             return
@@ -582,11 +582,11 @@ class FishingReportTab(CustomTab):
             rl.addWidget(Pill(mode_lbl, "neutral", row))
             rl.addWidget(Label(time_span, "caption", row))
             summary = (
-                f"钓获 {int(sess.get('catches') or 0)} 条 / 抛竿 {int(sess.get('casts') or 0)} 次 · "
+                f"Catches {int(sess.get('catches') or 0)} / Casts {int(sess.get('casts') or 0)} · "
                 f"{_fmt_duration(float(sess.get('duration_secs') or 0))}"
             )
             rl.addWidget(Label(summary, "body", row), 1)
-            reason = str(sess.get("stop_reason") or ("进行中" if sess.get("status") == "running" else "已完成"))
+            reason = str(sess.get("stop_reason") or ("In Progress" if sess.get("status") == "running" else "Completed"))
             rl.addWidget(Label(reason, "caption", row))
             self.session_list_lay.addWidget(row)
             self._session_rows.append(row)
@@ -641,10 +641,10 @@ class FishingReportTab(CustomTab):
         )
         rad_cnt = max(int(totals.get("total_radiant_catches") or 0), sum(fish_radiant.values()))
 
-        self.ov_kpi_catches.set_values(f"{total_catches} 条", f"覆盖 {active_days} 个钓鱼日")
-        self.ov_kpi_species.set_values(f"{len(fish_counts)} 种", f"含焕彩记录 {rad_cnt} 条")
-        self.ov_kpi_rare.set_values(f"{gold_cnt + purple_cnt} 条", f"金 {gold_cnt} · 紫 {purple_cnt}")
-        self.ov_kpi_sessions.set_values(f"{total_sessions} 场", f"总耗时 {_fmt_duration(total_dur)}")
+        self.ov_kpi_catches.set_values(f"{total_catches} catches", f"Across {active_days} fishing days")
+        self.ov_kpi_species.set_values(f"{len(fish_counts)} species", f"Radiant records {rad_cnt} catches")
+        self.ov_kpi_rare.set_values(f"{gold_cnt + purple_cnt} catches", f"Gold {gold_cnt} · Purple {purple_cnt}")
+        self.ov_kpi_sessions.set_values(f"{total_sessions} sessions", f"Total time {_fmt_duration(total_dur)}")
 
         # 模式统计对比卡片
         for w in self._mode_rows:
@@ -677,7 +677,7 @@ class FishingReportTab(CustomTab):
             top = QHBoxLayout()
             top.addWidget(Label(MODE_LABELS[mk], "strong", tile))
             top.addStretch(1)
-            cnt_lbl = QLabel(f"{int(mdata['catches'])} 条", tile)
+            cnt_lbl = QLabel(f"{int(mdata['catches'])} catches", tile)
             cnt_lbl.setStyleSheet(f"color: {mcol.name()}; font-weight: 700; border: none; background: transparent;")
             top.addWidget(cnt_lbl)
             tl.addLayout(top)
@@ -693,7 +693,7 @@ class FishingReportTab(CustomTab):
             tl.addWidget(bar)
             tl.addWidget(
                 Label(
-                    f"{int(mdata['sessions'])} 场 · {int(mdata['casts'])} 竿 · {_fmt_duration(mdata['duration_secs'])}",
+                    f"{int(mdata['sessions'])} sessions · {int(mdata['casts'])} casts · {_fmt_duration(mdata['duration_secs'])}",
                     "caption",
                     tile,
                 )
@@ -733,7 +733,7 @@ class FishingReportTab(CustomTab):
             rows.sort(key=lambda r: (-r[1], -_RARITY_ORDER.get(r[2], 0), r[0]))
 
         if not rows:
-            empty_r = Label("暂无符合条件的鱼种排行记录", "caption", self.rank_list_box)
+            empty_r = Label("No matching fish ranking records", "caption", self.rank_list_box)
             self.rank_list_lay.addWidget(empty_r)
             self._rank_rows.append(empty_r)
             return
@@ -770,13 +770,13 @@ class FishingReportTab(CustomTab):
             rl.addWidget(bar, 1)
 
             pct = cnt / total_for_pct * 100.0
-            rl.addWidget(Label(f"{cnt} 条 ({pct:.1f}%)", "caption", r_frame))
+            rl.addWidget(Label(f"{cnt} catches ({pct:.1f}%)", "caption", r_frame))
             self.rank_list_lay.addWidget(r_frame)
             self._rank_rows.append(r_frame)
 
     def _export_json(self) -> None:
         default_name = f"ok_pp_fishing_stats_{server_day_key()}.json"
-        target, _ = QFileDialog.getSaveFileName(self, "导出渔获统计 JSON", default_name, "JSON 文件 (*.json)")
+        target, _ = QFileDialog.getSaveFileName(self, "Export Fishing Statistics JSON", default_name, "JSON Files (*.json)")
         if not target:
             return
         Path(target).write_text(json.dumps(self._stats, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -784,9 +784,9 @@ class FishingReportTab(CustomTab):
     def _clear_stats(self) -> None:
         if confirm(
             self,
-            "清空渔获统计",
-            "确认清空本地全部渔获日报与历史会话记录？该操作不可撤销。",
-            ok_text="清空",
+            "Clear Fishing Statistics",
+            "Delete all local fishing reports and session history? This action cannot be undone.",
+            ok_text="Clear",
             danger=True,
         ):
             clear_fishing_stats(root=self._stats_root)

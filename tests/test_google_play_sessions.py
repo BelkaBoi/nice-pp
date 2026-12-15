@@ -52,7 +52,7 @@ def test_cleanup_only_same_user_foreign_idle_google_backend(process_env):
 def test_busy_foreign_session_aborts_before_any_termination(process_env):
     idle = process_env("Service.exe", 1)
     process_env("PetitPlanet.exe", 1)
-    with pytest.raises(sessions.GooglePlaySessionError, match="星布谷地"):
+    with pytest.raises(sessions.GooglePlaySessionError, match="Petit Planet"):
         sessions.prepare_google_play_session(3, lambda predicate: predicate())
     idle.terminate.assert_not_called()
 
@@ -80,7 +80,7 @@ def test_handoff_waits_for_vm_children_to_exit(process_env):
     vm.is_running.side_effect = None
     vm.is_running.return_value = True
 
-    with pytest.raises(sessions.GooglePlaySessionError, match="未退出"):
+    with pytest.raises(sessions.GooglePlaySessionError, match="has not exited"):
         sessions.prepare_google_play_session(3, lambda predicate: predicate())
     backend.terminate.assert_called_once()
     vm.terminate.assert_called_once()
@@ -107,14 +107,14 @@ def test_cleanup_rechecks_busy_state_before_terminating(process_env, monkeypatch
         return original(attrs)
 
     monkeypatch.setattr(sessions.psutil, "process_iter", process_iter)
-    with pytest.raises(sessions.GooglePlaySessionError, match="星布谷地"):
+    with pytest.raises(sessions.GooglePlaySessionError, match="Petit Planet"):
         sessions.prepare_google_play_session(3, lambda predicate: predicate())
     idle.terminate.assert_not_called()
 
 
 def test_cleanup_waits_for_exit_and_reports_timeout(process_env):
     idle = process_env("Service.exe", 1)
-    with pytest.raises(sessions.GooglePlaySessionError, match="未退出"):
+    with pytest.raises(sessions.GooglePlaySessionError, match="has not exited"):
         sessions.prepare_google_play_session(3, lambda predicate: False)
     idle.terminate.assert_called_once()
 
@@ -137,7 +137,7 @@ def test_cleanup_does_not_terminate_cross_session_or_external_children(process_e
 def test_permission_error_is_explicit(process_env):
     idle = process_env("Service.exe", 1)
     idle.terminate.side_effect = psutil.AccessDenied(idle.pid)
-    with pytest.raises(sessions.GooglePlaySessionError, match="权限"):
+    with pytest.raises(sessions.GooglePlaySessionError, match="Insufficient permissions"):
         sessions.prepare_google_play_session(3, lambda predicate: predicate())
 
 

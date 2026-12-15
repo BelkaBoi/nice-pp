@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,8 +29,16 @@ LOW_STAMINA_TOAST_ROI = (380, 148, 520, 74)
 OVEREAT_BUBBLE_ROI = (360, 535, 560, 145)
 OVEREAT_CHOICE_ROI = (820, 260, 420, 250)
 
-OVEREAT_CANCEL_KEYWORDS = ("取消",)
-OVEREAT_CONTINUE_KEYWORDS = ("继续食用", "确定食用", "确认食用")
+OVEREAT_CANCEL_KEYWORDS = ("取消", "Cancel")
+OVEREAT_CONTINUE_KEYWORDS = (
+    "继续食用",
+    "确定食用",
+    "确认食用",
+    "Continue Eating",
+    "Confirm Eating",
+    "Eat Anyway",
+    "Yes, eat",
+)
 OVEREAT_CONFIRM_KEYWORDS = (
     "还不是很饿",
     "不是很饿",
@@ -48,6 +57,43 @@ OVEREAT_CONFIRM_KEYWORDS = (
     "饱食度已满",
     "体力已满",
     "力气已满",
+    "Not hungry yet",
+    "not hungry",
+    "still full",
+    "already full",
+    "even if you eat",
+    "do you want to eat",
+    "will not recover",
+    "cannot recover",
+    "can't recover",
+    "no recovery",
+    "overflow",
+    "Continue Eating",
+    "Confirm Eating",
+    "Eat Anyway",
+    "Are you sure",
+    "Hunger is full",
+    "Stamina is full",
+    "Energy is full",
+)
+LOW_STAMINA_KEYWORDS = (
+    "没有力气",
+    "无法使用工具",
+    "食用食物",
+    "体力不足",
+    "饱食度不足",
+    "No stamina",
+    "Out of stamina",
+    "Not enough stamina",
+    "No energy",
+    "Out of energy",
+    "Too tired",
+    "Unable to use tool",
+    "Cannot use tool",
+    "Eat food",
+    "Stamina depleted",
+    "Low stamina",
+    "Hungry",
 )
 
 EAT_SETTLE_TIMEOUT_S = 4.2
@@ -61,23 +107,34 @@ EMPTY_SLOT_GRAY_CC_THRESHOLD = 0.78
 LOW_STAMINA_TOAST_CC_THRESHOLD = 0.78
 
 
+def _text_has_keyword(text: Any, keywords: Iterable[str]) -> bool:
+    low = str(text or "").casefold()
+    if not low:
+        return False
+    compact = re.sub(r"\s+", "", low)
+    return any(
+        kw.casefold() in low or re.sub(r"\s+", "", kw.casefold()) in compact
+        for kw in keywords
+    )
+
+
 def is_overeat_confirm_texts(texts: Iterable[str]) -> bool:
     """判断 OCR 文本是否命中「还不是很饿 / 饱食度已满」进食二次确认提示。"""
-    joined = "".join(t.strip() for t in texts if isinstance(t, str) and t.strip())
-    if not joined:
+    lines = [str(t).strip() for t in texts if isinstance(t, str) and t.strip()]
+    if not lines:
         return False
-    return any(kw in joined for kw in OVEREAT_CONFIRM_KEYWORDS)
+    return _text_has_keyword(" ".join(lines), OVEREAT_CONFIRM_KEYWORDS)
 
 
 def _detect_overeat_confirm(runtime: Any, image: np.ndarray) -> tuple[bool, Any | None]:
     choice_hits = runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=image)
     choice_texts = [getattr(h, "text", "") for h in choice_hits]
-    has_continue_choice = any(any(kw in t for kw in OVEREAT_CONTINUE_KEYWORDS) for t in choice_texts)
+    has_continue_choice = any(_text_has_keyword(t, OVEREAT_CONTINUE_KEYWORDS) for t in choice_texts)
     cancel_hit = next(
         (
             h
             for h in choice_hits
-            if any(kw in getattr(h, "text", "") for kw in OVEREAT_CANCEL_KEYWORDS) and getattr(h, "box", None)
+            if _text_has_keyword(getattr(h, "text", ""), OVEREAT_CANCEL_KEYWORDS) and getattr(h, "box", None)
         ),
         None,
     )
@@ -92,7 +149,8 @@ def _detect_overeat_confirm(runtime: Any, image: np.ndarray) -> tuple[bool, Any 
                 (
                     h
                     for h in bubble_hits
-                    if any(kw in getattr(h, "text", "") for kw in OVEREAT_CANCEL_KEYWORDS) and getattr(h, "box", None)
+                    if _text_has_keyword(getattr(h, "text", ""), OVEREAT_CANCEL_KEYWORDS)
+                    and getattr(h, "box", None)
                 ),
                 None,
             )
@@ -123,7 +181,7 @@ def dismiss_overeat_confirm(runtime: Any, frame: np.ndarray | None = None) -> bo
                         (
                             h
                             for h in retry_hits
-                            if any(kw in getattr(h, "text", "") for kw in OVEREAT_CANCEL_KEYWORDS)
+                            if _text_has_keyword(getattr(h, "text", ""), OVEREAT_CANCEL_KEYWORDS)
                             and getattr(h, "box", None)
                         ),
                         None,
@@ -132,11 +190,11 @@ def dismiss_overeat_confirm(runtime: Any, frame: np.ndarray | None = None) -> bo
     if cancel_hit is not None:
         if runtime.click_box(cancel_hit.box, post_delay=0.35) is False:
             return False
-        runtime.log("检测到「还不是很饿」进食确认框，已自动取消。", detail=True)
+        runtime.log("Detected the 'Not hungry yet' eating confirmation; cancelled automatically.", detail=True)
         return True
     if runtime.press_key("esc", post_delay=0.35) is False:
         return False
-    runtime.log("检测到「还不是很饿」进食确认框，已按 Esc 取消。", detail=True)
+    runtime.log("Detected the 'Not hungry yet' eating confirmation; cancelled with Esc.", detail=True)
     return True
 
 
@@ -173,7 +231,7 @@ def perform_safe_eat(
 ) -> tuple[bool, int, np.ndarray | None]:
     """安全触发便携餐食（`food` 逻辑键，默认 `Z`）并等待动画完成，防止连按弹出过饱框。"""
     latest = ref_frame
-    ref_st = food_vision.inspect(ref_frame) if ref_frame is not None else None
+    ref_st = food_vision.inspect(ref_frame, runtime=runtime) if ref_frame is not None else None
     started_from_toast = bool(
         stamina_toast_active_fn is not None
         or (ref_st is not None and getattr(ref_st, "low_stamina_toast", False) and not ref_st.hunger_zero)
@@ -200,7 +258,7 @@ def perform_safe_eat(
         if latest is None:
             return (False, 0, None)
         hud_ok = _is_gameplay_hud_visible(latest)
-        st_after = food_vision.inspect(latest)
+        st_after = food_vision.inspect(latest, runtime=runtime)
         if _is_recovered(latest, st_after, hud_visible=hud_ok):
             return (True, 0, latest)
         if st_after.hunger_zero:
@@ -223,7 +281,7 @@ def perform_safe_eat(
                 return (False, 0, None)
             latest = polled
             polled_hud = _is_gameplay_hud_visible(latest)
-            polled_st = food_vision.inspect(latest)
+            polled_st = food_vision.inspect(latest, runtime=runtime)
             if _is_recovered(latest, polled_st, hud_visible=polled_hud):
                 return (True, 0, latest)
             if polled_st.hunger_zero:
@@ -254,7 +312,7 @@ def perform_safe_eat(
         pre_deadline = task_time.monotonic() + max(0.0, float(pre_eat_timeout_s))
         while not runtime.stopped:
             if bool(pre_eat_ready_fn(latest)):
-                st_pre = food_vision.inspect(latest)
+                st_pre = food_vision.inspect(latest, runtime=runtime)
                 if st_pre.hud_visible and not st_pre.food_configured:
                     return (False, 0, latest)
                 if attempt_idx == 1 and float(pre_eat_settle_s) > 0.0:
@@ -266,7 +324,7 @@ def perform_safe_eat(
                         return (False, 0, None)
                     latest = rechk
                     if bool(pre_eat_ready_fn(latest)):
-                        st_re = food_vision.inspect(latest)
+                        st_re = food_vision.inspect(latest, runtime=runtime)
                         if st_re.hud_visible and not st_re.food_configured:
                             return (False, 0, latest)
                         return None
@@ -297,7 +355,7 @@ def perform_safe_eat(
         if not runtime.stopped:
             log_fn = getattr(runtime, "log", None)
             if callable(log_fn):
-                log_fn("进食前等待空闲主界面超时，本次跳过按 Z。", detail=True)
+                log_fn("Timed out waiting for an idle main HUD before eating; skipping Z this time.", detail=True)
         return (False, 0, latest)
 
     for attempt_idx in range(1, max(1, int(max_attempts)) + 1):
@@ -324,7 +382,7 @@ def perform_safe_eat(
             latest = runtime.capture()
             z_hud_up = food_vision.is_hud_visible(latest)
             hud_up = _is_gameplay_hud_visible(latest, z_hud_visible=z_hud_up)
-            st = food_vision.inspect(latest)
+            st = food_vision.inspect(latest, runtime=runtime)
             if (
                 (not hud_up)
                 or (not z_hud_up)
@@ -359,7 +417,7 @@ def perform_safe_eat(
             if settled is not None:
                 return settled
         if latest is not None:
-            st_retry = food_vision.inspect(latest)
+            st_retry = food_vision.inspect(latest, runtime=runtime)
             if st_retry.hud_visible and not st_retry.food_configured:
                 return (False, 0, latest)
     return (False, 0, latest)
@@ -498,7 +556,29 @@ class FoodVision:
         res = np.where(np.isfinite(res) & (res <= 1.01), res, 0.0)
         return float(cv2.minMaxLoc(res)[1])
 
-    def inspect(self, frame: np.ndarray | None) -> FoodStatus:
+    @staticmethod
+    def _has_low_stamina_strip(frame: np.ndarray) -> bool:
+        sx, sy, sw, sh = LOW_STAMINA_STRIP_ROI
+        strip = frame[sy : sy + sh, sx : sx + sw]
+        b = strip[:, :, 0].astype(np.int16)
+        g = strip[:, :, 1].astype(np.int16)
+        r = strip[:, :, 2].astype(np.int16)
+        dark = (b < 118) & (g < 118) & (r < 122) & (np.abs(r - b) < 35)
+        return float(dark.mean()) >= 0.45
+
+    @staticmethod
+    def _ocr_low_stamina_toast(runtime: Any | None, frame: np.ndarray) -> bool:
+        ocr_fn = getattr(runtime, "ocr", None) if runtime is not None else None
+        if not callable(ocr_fn) or not FoodVision._has_low_stamina_strip(frame):
+            return False
+        hits = []
+        for roi in (LOW_STAMINA_TOAST_ROI, LOW_STAMINA_STRIP_ROI):
+            hits.extend(ocr_fn(roi=roi, frame=frame) or ())
+        texts = [getattr(hit, "text", "") for hit in hits if isinstance(getattr(hit, "text", ""), str)]
+        joined = " ".join(texts).casefold()
+        return any(kw.casefold() in joined for kw in LOW_STAMINA_KEYWORDS)
+
+    def inspect(self, frame: np.ndarray | None, runtime: Any | None = None) -> FoodStatus:
         """检查是否出现零饥饿或低体力提示，并核实餐食槽位已装配食物。"""
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280 or not self.ready:
             return FoodStatus(False, False, False)
@@ -510,6 +590,9 @@ class FoodVision:
         if not hunger_zero:
             toast_score = self._match_low_stamina_toast(frame)
             low_stamina_toast = toast_score >= LOW_STAMINA_TOAST_CC_THRESHOLD
+            if not low_stamina_toast and self._ocr_low_stamina_toast(runtime, frame):
+                low_stamina_toast = True
+                toast_score = 1.0
         if not hunger_zero and not low_stamina_toast:
             return FoodStatus(False, False, False, zero_score=zero_score, toast_score=toast_score)
 

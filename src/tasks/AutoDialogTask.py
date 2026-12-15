@@ -13,7 +13,7 @@ from qfluentwidgets import FluentIcon
 
 from src.tasks.BasePPTask import BasePPTask
 
-SKIP_PATTERN = re.compile(r"^跳过$")
+SKIP_PATTERN = re.compile(r"^(?:跳过|skip)$", re.IGNORECASE)
 
 
 class AutoDialogTask(BasePPTask, TriggerTask):
@@ -21,8 +21,8 @@ class AutoDialogTask(BasePPTask, TriggerTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "自动跳过剧情"
-        self.description = "剧情出现独立「跳过」按钮时自动点击（建议优先使用「常驻辅助」内的自动对话）"
+        self.name = "Auto-Skip Story"
+        self.description = "Clicks the standalone Skip button when it appears in story scenes (prefer Auto-Dialogue in Resident Assist)"
         self.icon = FluentIcon.CHAT
         self.trigger_interval = 0.5
         self.default_config.update({"_enabled": False})
@@ -31,7 +31,7 @@ class AutoDialogTask(BasePPTask, TriggerTask):
         executor = getattr(self, "executor", None)
         for task in getattr(executor, "trigger_tasks", ()) or ():
             if (type(task).__name__ == "ResidentAssistTask" and getattr(task, "enabled", False)) and (
-                bool(task.config.get("自动对话", True))
+                bool(task.config.get("Auto-Dialogue", True))
             ):
                 return True
         return False

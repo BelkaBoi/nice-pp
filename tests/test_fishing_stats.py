@@ -46,23 +46,23 @@ def test_server_clock_daily_reset_and_crop_market():
     assert server_week_key(monday_0559) != server_week_key(monday_0600)
 
     p_morning = get_crop_market_period(at_reset)
-    assert p_morning.label == "早市"
+    assert p_morning.label == "Morning Market"
     assert p_morning.next_time_label == "12:00"
     assert p_morning.remaining_seconds == 6 * 3600
 
     p_noon = get_crop_market_period(noon_market)
-    assert p_noon.label == "午市"
+    assert p_noon.label == "Noon Market"
     assert p_noon.next_time_label == "20:00"
     assert p_noon.remaining_seconds == 5 * 3600 + 30 * 60
 
     p_night = get_crop_market_period(night_market)
-    assert p_night.label == "晚市"
+    assert p_night.label == "Evening Market"
     assert p_night.next_time_label == "06:00"
     assert p_night.remaining_seconds == 8 * 3600
 
-    assert format_countdown(0) == "0分"
-    assert format_countdown(61) == "2分"
-    assert format_countdown(2 * 3600 + 15 * 60) == "2小时15分"
+    assert format_countdown(0) == "0m"
+    assert format_countdown(61) == "2m"
+    assert format_countdown(2 * 3600 + 15 * 60) == "2h 15m"
 
 
 def test_fish_rarity_lookup_and_normalization():

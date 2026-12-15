@@ -27,9 +27,9 @@ from src.vision.cooking_vision import SAFE_CONTINUE_CLICK, CookingSkipController
 from src.vision.dialogue_pickup_vision import (
     DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
     DIALOGUE_CLOSING_CHOICE_KEYWORDS,
-    PICKUP_LABEL_HARVEST,
-    PICKUP_LABEL_PICK,
-    PICKUP_LABEL_SNOWBALL,
+    PICKUP_LABELS_HARVEST,
+    PICKUP_LABELS_PICK,
+    PICKUP_LABELS_SNOWBALL,
     DialogueDetector,
     DialogueHit,
     PickupDetector,
@@ -65,113 +65,113 @@ class AssistItemSpec:
     bg_capable: bool = False
 
 
-ASSIST_GROUPS: tuple[str, ...] = ("探索与互动", "采集与小游戏", "界面自动领奖")
+ASSIST_GROUPS: tuple[str, ...] = ("Exploration & Interaction", "Gathering & Mini-games", "UI Auto-Claim")
 
 ASSIST_ITEMS: tuple[AssistItemSpec, ...] = (
     # 探索与互动（4 项）
     AssistItemSpec(
-        "自动对话",
-        "探索与互动",
-        "自动对话",
-        "识别剧情气泡自动推进，支持跳过打字与友邻菜单安全避让",
+        "Auto-Dialogue",
+        "Exploration & Interaction",
+        "Auto-Dialogue",
+        "Detects story bubbles and advances automatically, skipping typing and protecting Neighbor menus",
         default=True,
         bg_capable=True,
     ),
     AssistItemSpec(
-        "自动拾取",
-        "探索与互动",
-        "自动拾取",
-        "检测 [F] 拾取 / 采摘 / 雪球并按白黑名单自动按交互键",
+        "Auto-Pickup",
+        "Exploration & Interaction",
+        "Auto-Pickup",
+        "Presses Interact on [F] Pick up / Harvest / Snowball prompts according to the allow/block lists",
         default=False,
         bg_capable=False,
     ),
     AssistItemSpec(
-        "自动跳跃",
-        "探索与互动",
-        "自动跳跃",
-        "右侧出现亮黄色圆形跳跃提示时自动按空格翻越障碍",
+        "Auto-Jump",
+        "Exploration & Interaction",
+        "Auto-Jump",
+        "Presses Space to vault obstacles when the bright yellow jump prompt appears on the right",
         default=False,
         bg_capable=False,
     ),
     AssistItemSpec(
-        "自动吃食物",
-        "探索与互动",
-        "自动吃食物",
-        "饥饿值为 0 或力气不足时自动按 Z 吃快捷栏餐食（防过饱弹窗）",
+        "Auto-Eat Food",
+        "Exploration & Interaction",
+        "Auto-Eat Food",
+        "Presses Z to eat quick-slot food at 0 hunger or low stamina (with overeat popup protection)",
         default=False,
         bg_capable=False,
     ),
     # 采集与小游戏（5 项）
     AssistItemSpec(
-        "自动提竿",
-        "采集与小游戏",
-        "自动提竿",
-        "手动抛竿后检测咬钩自动提竿收线、细红线防断线并记入渔获日报",
+        "Auto-Reel Fishing",
+        "Gathering & Mini-games",
+        "Auto-Reel Fishing",
+        "After a manual cast, detects a bite, reels automatically, protects against line snaps, and records to the Fishing Report",
         default=False,
         bg_capable=True,
     ),
     AssistItemSpec(
-        "自动赶海",
-        "采集与小游戏",
-        "自动赶海",
-        "手持赶海夹且出现黄色可捕捉水滴提示时自动点击左键",
+        "Auto-Clamming",
+        "Gathering & Mini-games",
+        "Auto-Clamming",
+        "Left-clicks automatically when holding clamming tongs and the yellow droplet catch prompt appears",
         default=False,
         bg_capable=False,
     ),
     AssistItemSpec(
-        "自动捕虫",
-        "采集与小游戏",
-        "自动捕虫",
-        "手持捕虫网且出现黄色蝴蝶可捕捉提示时自动点击左键",
+        "Auto-Bug Catching",
+        "Gathering & Mini-games",
+        "Auto-Bug Catching",
+        "Left-clicks automatically when holding a bug net and the yellow butterfly catch prompt appears",
         default=False,
         bg_capable=False,
     ),
     AssistItemSpec(
-        "自动节奏挑战",
-        "采集与小游戏",
-        "自动节奏挑战",
-        "阿莱舞台节奏挑战中纯视觉识别动作并按音乐节拍回放按键",
+        "Auto-Rhythm Challenge",
+        "Gathering & Mini-games",
+        "Auto-Rhythm Challenge",
+        "Reads host poses visually and replays keys on the beat during the Alai Stage Rhythm Challenge",
         default=False,
         bg_capable=True,
     ),
     AssistItemSpec(
-        "辅助做菜",
-        "采集与小游戏",
-        "辅助做菜",
-        "手动点击开始烹饪后自动按 Esc 跳过过场并点击安全空白处加速结算",
+        "Cooking Assist",
+        "Gathering & Mini-games",
+        "Cooking Assist",
+        "After manually starting cooking, presses Esc to skip cutscenes and clicks a safe blank area to speed up results",
         default=False,
         bg_capable=True,
     ),
     # 界面自动领奖（2 项）
     AssistItemSpec(
-        "足迹手册自动领取",
-        "界面自动领奖",
-        "足迹手册自动领取",
-        "打开足迹手册界面时自动领取常驻里程碑与每日星球绕圈奖励",
+        "Footprints Auto-Claim",
+        "UI Auto-Claim",
+        "Footprints Auto-Claim",
+        "Automatically claims Permanent milestones and Daily planet-lap rewards when the Footprints book is open",
         default=False,
         bg_capable=True,
     ),
     AssistItemSpec(
-        "万象收藏自动领取",
-        "界面自动领奖",
-        "万象收藏自动领取",
-        "打开万象收藏或分类子页时自动领取橙色礼盒角标奖励",
+        "Encyclopedia Auto-Claim",
+        "UI Auto-Claim",
+        "Encyclopedia Auto-Claim",
+        "Automatically claims orange gift-badge rewards when the Encyclopedia or its category sub-pages are open",
         default=False,
         bg_capable=True,
     ),
 )
 
 _SKIP_KEY_MAP: dict[str, str | None] = {
-    "跟随交互键（默认 F）": None,
-    "鼠标左键": "left",
-    "空格（Space）": "space",
+    "Follow Interact Key (Default F)": None,
+    "Left Mouse Button": "left",
+    "Space": "space",
     "F": "f",
 }
 
 _CHOICE_MODE_MAP: dict[str, str] = {
-    "自动选第一项（推荐）": "first",
-    "仅自动选唯一选项": "single",
-    "遇到选项暂停": "pause",
+    "Auto-select first option (Recommended)": "first",
+    "Auto-select only when a single option appears": "single",
+    "Pause when choices appear": "pause",
 }
 
 
@@ -201,8 +201,8 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "常驻辅助"
-        self.description = "探索、采集、小游戏与界面领奖 11 项统一常驻辅助（可在「快捷辅助」页签集中开关）"
+        self.name = "Resident Assist"
+        self.description = "11 unified Resident Assist helpers for exploration, gathering, mini-games, and UI claims (toggle in the Quick Assist tab)"
         self.icon = FluentIcon.ROBOT
         self.trigger_interval = 0.10
         defaults: dict[str, Any] = {"_enabled": False}
@@ -275,20 +275,20 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
 
     def _sync_pickup_filter(self, detector: PickupDetector) -> bool:
         cfg = self._filter_cfg()
-        allow_pick = bool(cfg.get("常规拾取（[F] 拾取）", True))
-        allow_harvest = bool(cfg.get("成熟作物采摘（[F] 采摘）", False))
-        allow_snowball = bool(cfg.get("雪球拾取（[F] 拾取雪球）", False))
-        whitelist_raw = str(cfg.get("拾取补充白名单") or "")
-        blacklist_raw = str(cfg.get("拾取排除黑名单") or "")
+        allow_pick = bool(cfg.get("Standard Pickup ([F] Pick up)", True))
+        allow_harvest = bool(cfg.get("Harvest Mature Crops ([F] Harvest)", False))
+        allow_snowball = bool(cfg.get("Pick Up Snowballs ([F] Pick Up Snowball)", False))
+        whitelist_raw = str(cfg.get("Auto-Pickup Extra Trigger Keywords (Whitelist)") or "")
+        blacklist_raw = str(cfg.get("Auto-Pickup Exclusion Keywords (Blacklist)") or "")
         sig = (allow_pick, allow_harvest, allow_snowball, whitelist_raw, blacklist_raw)
         if sig != self._pickup_filter_sig:
             exact: list[str] = []
             if allow_pick:
-                exact.append(PICKUP_LABEL_PICK)
+                exact.extend(PICKUP_LABELS_PICK)
             if allow_harvest:
-                exact.append(PICKUP_LABEL_HARVEST)
+                exact.extend(PICKUP_LABELS_HARVEST)
             if allow_snowball:
-                exact.append(PICKUP_LABEL_SNOWBALL)
+                exact.extend(PICKUP_LABELS_SNOWBALL)
             detector.configure_filter(
                 exact_labels=exact,
                 blacklist=parse_pickup_keywords(blacklist_raw),
@@ -299,10 +299,10 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
 
     def _dialogue_options(self) -> tuple[str | None, str, tuple[str, ...]]:
         cfg = self._filter_cfg()
-        skip_override = _SKIP_KEY_MAP.get(str(cfg.get("自动对话推进键") or ""))
-        choice_mode = _CHOICE_MODE_MAP.get(str(cfg.get("自动对话选项策略") or ""), "first")
-        skip_npc = bool(cfg.get("避开友邻与功能菜单", True))
-        custom_bl = parse_dialogue_choice_keywords(str(cfg.get("对话选项排除关键词") or ""))
+        skip_override = _SKIP_KEY_MAP.get(str(cfg.get("Auto-Dialogue Advance Key") or ""))
+        choice_mode = _CHOICE_MODE_MAP.get(str(cfg.get("Auto-Dialogue Choice Strategy") or ""), "first")
+        skip_npc = bool(cfg.get("Avoid Neighbor & Function Menus", True))
+        custom_bl = parse_dialogue_choice_keywords(str(cfg.get("Dialogue Choice Exclusion Keywords") or ""))
         combined_bl = parse_dialogue_choice_keywords(
             (*(DEFAULT_DIALOGUE_CHOICE_BLACKLIST if skip_npc else ()), *custom_bl)
         )
@@ -443,10 +443,10 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
         if snapshot == self._last_info_snapshot:
             return
         self._last_info_snapshot = snapshot
-        self.info_set("已启用项", f"{snapshot[0]}/{len(ASSIST_ITEMS)}")
+        self.info_set("Enabled", f"{snapshot[0]}/{len(ASSIST_ITEMS)}")
         self.info_set(
-            "触发计数",
-            f"对话 {snapshot[1]} · 拾取 {snapshot[2]} · 提竿 {snapshot[3]} · 领奖 {snapshot[4]}",
+            "Trigger Counts",
+            f"Dialogue {snapshot[1]} · Pickup {snapshot[2]} · Reel {snapshot[3]} · Claim {snapshot[4]}",
         )
 
     def run(self) -> bool:
@@ -485,11 +485,11 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                 return tab_visible
 
             # 1. 自动节奏挑战（检测到阿莱舞台横幅即接管完整对局）
-            if "自动节奏挑战" in enabled_set and self._ready_by_cooldown("rhythm", now):
+            if "Auto-Rhythm Challenge" in enabled_set and self._ready_by_cooldown("rhythm", now):
                 if self._rhythm_vision is None:
                     self._rhythm_vision = RhythmVision()
                 if self._rhythm_vision.ready:
-                    b_hit = self._rhythm_vision.detect_banner(frame)
+                    b_hit = self._rhythm_vision.detect_banner(frame, runtime=runtime)
                     if b_hit is not None:
                         self._counts["rhythm"] += 1
                         result = run_rhythm_session(
@@ -505,14 +505,14 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                             log_fn=lambda msg: runtime.log(msg, detail=True),
                         )
                         runtime.log(
-                            f"常驻自动节奏挑战完成：状态={result.outcome}，共 {result.rounds} 轮，按键 {result.notes_played} 次。"
+                            f"Resident Auto-Rhythm Challenge complete: outcome={result.outcome}, rounds: {result.rounds}, key presses: {result.notes_played}."
                         )
                         self._mark_cooldown("rhythm", task_time.monotonic(), self.RHYTHM_COOLDOWN)
                         self._update_info_panel(enabled_keys)
                         return True
 
             # 2. 自动对话（支持后台零切焦推进与友邻/功能菜单避让）
-            if "自动对话" in enabled_set:
+            if "Auto-Dialogue" in enabled_set:
                 if self._detector is None:
                     self._detector = DialogueDetector()
                 if self._detector.ready:
@@ -560,7 +560,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                                         if matched_kw and self._choice_cache.get("logged_kw") != matched_kw:
                                             self._choice_cache["logged_kw"] = matched_kw
                                             runtime.log(
-                                                f"常驻自动对话检测到受保护菜单（命中「{matched_kw}」），已暂停等待手动选择（可在「常驻辅助策略」关闭保护）。"
+                                                f"Resident Auto-Dialogue detected a protected menu (matched: {matched_kw}); paused for manual selection (disable protection in Resident Assist Policy)."
                                             )
                                     else:
                                         same_menu_retry = (
@@ -630,11 +630,11 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
 
             # 3. 自动吃食物（零饥饿 / 低体力，兼顾防过饱弹窗拦截）
             eat_blocks_tools = (
-                "自动吃食物" in enabled_set
+                "Auto-Eat Food" in enabled_set
                 and self._last_eat_at > 0.0
                 and (now - self._last_eat_at) < self.AUTO_EAT_GUARD
             )
-            if "自动吃食物" in enabled_set and foreground and self._ready_by_cooldown("eat_scan", now):
+            if "Auto-Eat Food" in enabled_set and foreground and self._ready_by_cooldown("eat_scan", now):
                 if self._food_vision is None:
                     self._food_vision = FoodVision()
                 if self._food_vision.ready:
@@ -650,7 +650,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                         eat_blocks_tools = True
                         acted_any = True
                     elif not in_dialogue_guard:
-                        food_st = self._food_vision.inspect(frame)
+                        food_st = self._food_vision.inspect(frame, runtime=runtime)
                         if food_st.should_eat:
                             if self._is_auto_eat_hud_clear(frame, tab_visible=_get_tab_visible()):
                                 if now >= self._eat_cooldown_until:
@@ -670,7 +670,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
 
             # 4. 自动提竿（支持后台收线 + 渔获日报记账）
             if (
-                "自动提竿" in enabled_set
+                "Auto-Reel Fishing" in enabled_set
                 and not dialogue_active_now
                 and not eat_blocks_tools
                 and self._ready_by_cooldown("fishing", now)
@@ -731,11 +731,11 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
 
             # 5. 自动拾取（3D 交互，前台防误触）
             in_dialogue_short = dialogue_active_now or (now - self._last_dialogue_seen_at) < 0.55
-            if "自动拾取" in enabled_set and foreground and not in_dialogue_short and self._ready_by_cooldown("pickup", now):
+            if "Auto-Pickup" in enabled_set and foreground and not in_dialogue_short and self._ready_by_cooldown("pickup", now):
                 if self._pickup is None:
                     self._pickup = PickupDetector()
                 if self._pickup.ready and self._sync_pickup_filter(self._pickup):
-                    if "自动对话" not in enabled_set:
+                    if "Auto-Dialogue" not in enabled_set:
                         if self._detector is None:
                             self._detector = DialogueDetector()
                         if self._detector.ready and self._detector.detect(frame, include_waiting=True) is not None:
@@ -750,7 +750,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
 
             # 6. 自动跳跃
             if (
-                "自动跳跃" in enabled_set
+                "Auto-Jump" in enabled_set
                 and foreground
                 and not in_dialogue_short
                 and self._ready_by_cooldown("jump", now)
@@ -765,13 +765,13 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                 and not in_dialogue_short
                 and not eat_blocks_tools
                 and (
-                    ("自动赶海" in enabled_set and self._ready_by_cooldown("catch", now))
-                    or ("自动捕虫" in enabled_set and self._ready_by_cooldown("bug", now))
+                    ("Auto-Clamming" in enabled_set and self._ready_by_cooldown("catch", now))
+                    or ("Auto-Bug Catching" in enabled_set and self._ready_by_cooldown("bug", now))
                 )
             )
             yellow_cands = extract_yellow_catch_candidates(frame) if need_yellow else []
             catch_acted = False
-            if yellow_cands and "自动赶海" in enabled_set and self._ready_by_cooldown("catch", now):
+            if yellow_cands and "Auto-Clamming" in enabled_set and self._ready_by_cooldown("catch", now):
                 if self._tongs_vision is None:
                     self._tongs_vision = TongsVision()
                 if (
@@ -782,7 +782,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                     catch_acted = True
                     acted_any = True
 
-            if yellow_cands and not catch_acted and "自动捕虫" in enabled_set and self._ready_by_cooldown("bug", now):
+            if yellow_cands and not catch_acted and "Auto-Bug Catching" in enabled_set and self._ready_by_cooldown("bug", now):
                 if self._bug_vision is None:
                     self._bug_vision = BugNetVision()
                 if (
@@ -793,12 +793,12 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                     acted_any = True
 
             # 9. 辅助做菜（严格受烹饪主界面门控）
-            if "辅助做菜" in enabled_set and self._ready_by_cooldown("cook", now):
+            if "Cooking Assist" in enabled_set and self._ready_by_cooldown("cook", now):
                 if self._cooking_vision is None:
                     self._cooking_vision = CookingVision()
                 if self._cooking_vision.ready:
                     if self._cook_ctrl is None:
-                        self._cook_ctrl = CookingSkipController(self._cooking_vision, require_menu_gate=True)
+                        self._cook_ctrl = CookingSkipController(self._cooking_vision, require_menu_gate=True, runtime=runtime)
                     decision = self._cook_ctrl.step(
                         frame,
                         now,
@@ -819,8 +819,8 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                             acted_any = True
 
             # 10 & 11. 足迹手册 / 万象收藏界面自动领奖（共享单次礼盒角标扫描，仅 Tab 隐藏时触发）
-            want_fp = "足迹手册自动领取" in enabled_set and self._ready_by_cooldown("footprints", now)
-            want_enc = "万象收藏自动领取" in enabled_set and self._ready_by_cooldown("encyclopedia", now)
+            want_fp = "Footprints Auto-Claim" in enabled_set and self._ready_by_cooldown("footprints", now)
+            want_enc = "Encyclopedia Auto-Claim" in enabled_set and self._ready_by_cooldown("encyclopedia", now)
             if (want_fp or want_enc) and not dialogue_active_now:
                 if _get_tab_visible() is True:
                     self._fp_reject_sig = None
@@ -892,7 +892,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                                     is not None
                                     and (
                                         claim_helpers.is_encyclopedia_bar_expanded(frame)
-                                        or runtime.find_text("收集度", roi=claim_helpers.ENCYCLOPEDIA_CAPSULE_ROI, frame=frame)
+                                        or runtime.find_text(claim_helpers.ENCYCLOPEDIA_PROGRESS_KEYWORDS, roi=claim_helpers.ENCYCLOPEDIA_CAPSULE_ROI, frame=frame)
                                         is not None
                                     )
                                 )

@@ -41,7 +41,7 @@ _SWIPE_BY_DIR: dict[str, tuple[int, int, int, int]] = {
     "south": (640, 480, 640, 140),
 }
 _DIR_DELTA = {"west": (-1, 0), "east": (1, 0), "north": (0, -1), "south": (0, 1)}
-_DIR_CN = {"west": "西", "east": "东", "north": "北", "south": "南"}
+_DIR_CN = {"west": "West", "east": "East", "north": "North", "south": "South"}
 _SPIRAL_DIRS = ("south", "west", "north", "east")
 _ARROW_GLYPHS = {
     "west": ("◀", "◁", "←"),
@@ -55,10 +55,19 @@ _UI_EXCLUDE = (
     "定位", "筛选", "图例", "缩放", "关闭", "视角", "拾取", "对话", "交谈", "钓鱼", "抛竿", "收竿", "跳跃",
     "奔跑", "背包", "确认", "取消", "跳过", "继续", "正在", "回家", "提示", "设置", "体力", "力气", "已满",
     "距离", "UID", "CN", "Tab", "Esc", "Shift", "Alt", "Ctrl",
+    "Star Bay", "Area Load", "Region Load", "Area", "Load", "Neighbors", "Neighbor", "Facilities", "Facility",
+    "Houses", "House", "Homes", "Return", "Home", "Map", "Track", "Tracking", "Teleport", "Locate", "Location",
+    "Filter", "Legend", "Zoom", "Close", "View", "Pick up", "Pick Up", "Talk", "Chat", "Dialogue", "Fish",
+    "Fishing", "Cast", "Reel", "Jump", "Run", "Sprint", "Backpack", "Bag", "Confirm", "Cancel", "Skip",
+    "Continue", "Finding", "Searching", "Tip", "Notice", "Settings", "Stamina", "Energy", "Full", "Distance",
 )
 _LANDMARK_NPC_EXCLUDE = (
     "的家", "驿站", "广场", "码头", "沙滩", "海湾", "商店", "工坊", "营地", "咖啡", "菜市", "街市",
     "艾莎莎尼", "格连", "莫白", "墨尔斯", "云果", "幻雪", "塔法", "络米", "绵朵莉", "伊佐奇",
+    "Station", "Plaza", "Square", "Pier", "Dock", "Wharf", "Beach", "Bay", "Shop", "Store", "Workshop",
+    "Camp", "Cafe", "Café", "Market", "Bazaar", "Elsasani", "Esassani", "Glenn", "Mobai", "Mors", "Yunguo",
+    "Isaki", "Hexia", "Taffeh", "Manna", "Dorjelang", "Msafiri", "Tika", "Rebella", "Medowlyn", "Harpeno",
+    "Heyu", "Frostia", "Nalo", "Aleo", "Civilla", "Goodman", "Riffe", "Fella", "Loomi", "Loomix", "StarDash",
 )
 _STRIP_CHARS = "[]()【】<>《》·•:：,，.。!！?？-_+/\\|◀◁←▶▷→▲△↑▼▽↓"
 
@@ -88,14 +97,16 @@ def _hit_center(hit: Any) -> tuple[float, float] | None:
 
 
 def _clean_token(text: Any) -> str:
-    return "".join(str(text or "").split()).strip(_STRIP_CHARS)
+    return " ".join(str(text or "").split()).strip(_STRIP_CHARS)
 
 
-def _is_excluded_name(token: str, *, max_len: int = 10) -> bool:
+def _is_excluded_name(token: str, *, max_len: int = 32) -> bool:
     if not (2 <= len(token) <= max_len) or token.isdigit() or not any(ch.isalnum() or ("\u4e00" <= ch <= "\u9fff") for ch in token):
         return True
-    low = token.lower()
-    return any(ex.lower() in low for ex in _UI_EXCLUDE) or any(ex in token for ex in _LANDMARK_NPC_EXCLUDE)
+    low = token.casefold()
+    return any(ex.casefold() in low for ex in _UI_EXCLUDE) or any(
+        ex.casefold() in low for ex in _LANDMARK_NPC_EXCLUDE
+    )
 
 
 def _is_excluded_map_pos(cx: float, cy: float) -> bool:
@@ -158,7 +169,7 @@ def is_star_sea_island(bgr: np.ndarray | None, *, runtime: Any | None = None) ->
                     return True
     find_fn = getattr(runtime, "find_text", None) if runtime is not None else None
     if bgr is not None and callable(find_fn):
-        return find_fn("回家", roi=HOME_OCR_ROI_1280, frame=bgr) is not None
+        return find_fn(("回家", "Home", "Return Home", "Go Home"), roi=HOME_OCR_ROI_1280, frame=bgr) is not None
     return False
 
 
@@ -423,7 +434,7 @@ def detect_offscreen_player_dir(runtime: Any, map_frame: np.ndarray | None, *, p
 
 
 def _extract_overhead_player_name(runtime: Any, frame: np.ndarray | None) -> str | None:
-    return next((t for h in _safe_ocr(runtime, OVERHEAD_NAME_ROI, frame) if not _is_excluded_name(t := _clean_token(getattr(h, "text", "")), max_len=8)), None)
+    return next((t for h in _safe_ocr(runtime, OVERHEAD_NAME_ROI, frame) if not _is_excluded_name(t := _clean_token(getattr(h, "text", "")), max_len=24)), None)
 
 
 def _scan_map_player(runtime: Any, map_frame: np.ndarray, *, cached_name: str | None) -> tuple[tuple[float, float] | None, str | None, str | None]:
@@ -445,7 +456,7 @@ def _scan_map_player(runtime: Any, map_frame: np.ndarray, *, cached_name: str | 
         near = []
         for hit in hits:
             tok, pt = _clean_token(getattr(hit, "text", "")), _hit_center(hit)
-            if pt is None or _is_excluded_name(tok, max_len=10):
+            if pt is None or _is_excluded_name(tok, max_len=32):
                 continue
             cx, cy = float(pt[0] * sx), float(pt[1] * sy)
             if not _is_excluded_map_pos(cx, cy):
@@ -712,8 +723,8 @@ def return_to_coast_via_map(
     *,
     player_name: str | None = None,
     segment_fn: Callable[[np.ndarray], Any] | None = None,
-    label: str = "海岸巡逻自动钓鱼",
-    target_npc: str = "艾莎莎尼",
+    label: str = "Coastal Patrol Auto-Fishing",
+    target_npc: str = "Elsasani",
     timeout_s: float = 65.0,
     max_swipes: int = 16,
     px_per_deg: float | None = None,
@@ -738,7 +749,7 @@ def return_to_coast_via_map(
         if getattr(runtime, "stopped", False) or loc.get("reason") == "no_map_ocr":
             return (None, False, updated_name)
         if loc.get("reason") == "star_sea":
-            runtime.log(f"【{label}】检测到当前位于星海航行岛，跳过主星球 M 地图返海。", detail=True)
+            runtime.log(f"[{label}] Detected current location on a Starsea Voyage island; skipping home-planet M map return to sea.", detail=True)
             return (None, False, updated_name)
 
         bearing: dict[str, Any] | None = None
@@ -749,19 +760,19 @@ def return_to_coast_via_map(
         if loc.get("found") and loc.get("xy") is not None:
             lx, ly = loc["xy"]
             map_fr = loc.get("frame")
-            path_s = "→".join(_DIR_CN.get(d, d) for d in loc.get("swipes", ())) or "当前视口"
-            mode_cn = "昵称" if loc.get("mode") == "name" else "朝向箭头"
+            path_s = "→".join(_DIR_CN.get(d, d) for d in loc.get("swipes", ())) or "current viewport"
+            mode_cn = "nickname" if loc.get("mode") == "name" else "heading arrow"
             bearing = find_nearest_map_coast_bearing(map_fr, (lx, ly))
             heading_deg = estimate_map_player_heading_deg(map_fr, (lx, ly))
             if bearing is not None and heading_deg is not None:
                 delta_deg = _shortest_signed_angle_deg(bearing["bearing_deg"], heading_deg)
             if bearing is not None:
                 coast_note = (
-                    f"，最近环海位于{bearing['direction_cn']}侧"
-                    f"（方位 {bearing['bearing_deg']:.0f}°，距 {bearing['distance_px']:.0f}px）"
+                    f", nearest coast is to the {bearing['direction_cn']} side"
+                    f" (bearing {bearing['bearing_deg']:.0f}°, distance {bearing['distance_px']:.0f}px)"
                 )
             else:
-                coast_note = "，当前视口暂未见外海边缘，回退 NPC 海岸追踪"
+                coast_note = ", no open-sea edge is visible in the current viewport; falling back to NPC coast tracking"
 
             if (
                 bearing is not None
@@ -769,8 +780,8 @@ def return_to_coast_via_map(
                 and delta_deg is not None
             ):
                 runtime.log(
-                    f"【{label}】M 地图已通过{mode_cn}定位角色（({lx:.0f}, {ly:.0f})，路径：{path_s}{coast_note}，"
-                    f"当前朝向 {heading_deg:.0f}°，转向 {delta_deg:+.0f}°），优先就近直行返回海岸。"
+                    f"[{label}] M map located character via {mode_cn} (({lx:.0f}, {ly:.0f}), path: {path_s}{coast_note}, "
+                    f"current heading {heading_deg:.0f}°, turn {delta_deg:+.0f}°); walking directly back toward the coast with priority."
                 )
                 closed_ok = True
                 if map_open:
@@ -790,17 +801,17 @@ def return_to_coast_via_map(
                     return (None, False, updated_name)
                 if not arrived:
                     runtime.log(
-                        f"【{label}】就近直行探海受阻或未见近岸海面，回退追踪「{target_npc}」返回海边。",
+                        f"[{label}] Direct coast walk blocked or no near-shore water visible; falling back to tracking '{target_npc}' to return to the shore.",
                         detail=True,
                     )
             else:
                 runtime.log(
-                    f"【{label}】M 地图已通过{mode_cn}定位角色（({lx:.0f}, {ly:.0f})，路径：{path_s}{coast_note}），"
-                    f"复用当前地图追踪「{target_npc}」返回海边。"
+                    f"[{label}] M map located character via {mode_cn} (({lx:.0f}, {ly:.0f}), path: {path_s}{coast_note}), "
+                    f"reusing current map tracking for '{target_npc}' to return to the shore."
                 )
         else:
             runtime.log(
-                f"【{label}】M 地图多环扫描未命中角色（{loc.get('reason')}），直接追踪「{target_npc}」返回海边。",
+                f"[{label}] Multi-ring M map scan did not locate the character ({loc.get('reason')}); tracking '{target_npc}' to return to the shore.",
                 detail=True,
             )
 
@@ -816,7 +827,7 @@ def return_to_coast_via_map(
                     target_npc, timeout_s=timeout_s, arrival_check_fn=coast_visible
                 )
             except NavigationError as exc:
-                runtime.log(f"【{label}】地图返海寻路中断（{exc}），回退本地探海。", detail=True)
+                runtime.log(f"[{label}] Map return-to-sea navigation interrupted ({exc}); falling back to local coast search.", detail=True)
                 return (None, False, updated_name)
             finally:
                 adapter.release()
@@ -858,12 +869,12 @@ def return_to_coast_via_map(
                 try:
                     _bn.cancel_map_tracking(runtime, target_name=target_npc)
                 except Exception:
-                    logger.exception("返海结束时取消地图追踪失败")
+                    logger.exception("Failed to cancel map tracking at the end of coast return")
             elif map_open:
                 try:
                     _close_map_safely(runtime)
                 except Exception:
-                    logger.exception("返海结束时关闭地图失败")
+                    logger.exception("Failed to close the map at the end of coast return")
 
 
 __all__ = [

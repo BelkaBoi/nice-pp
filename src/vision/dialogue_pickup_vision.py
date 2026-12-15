@@ -48,7 +48,10 @@ PICKUP_TEXT_SQ_THRESHOLD = 0.88
 PICKUP_LABEL_PICK = "拾取"
 PICKUP_LABEL_HARVEST = "采摘"
 PICKUP_LABEL_SNOWBALL = "拾取雪球"
-DEFAULT_PICKUP_EXACT_LABELS: tuple[str, ...] = (PICKUP_LABEL_PICK,)
+PICKUP_LABELS_PICK: tuple[str, ...] = (PICKUP_LABEL_PICK, "Pick up", "Pick Up")
+PICKUP_LABELS_HARVEST: tuple[str, ...] = (PICKUP_LABEL_HARVEST, "Harvest", "Gather")
+PICKUP_LABELS_SNOWBALL: tuple[str, ...] = (PICKUP_LABEL_SNOWBALL, "Pick Up Snowball", "Pick up Snowball")
+DEFAULT_PICKUP_EXACT_LABELS: tuple[str, ...] = PICKUP_LABELS_PICK
 
 # 仅作用于末尾退出项的收尾关键词：避免普通剧情菜单末尾带“没什么事/下次再说”时误拦顶部推进选项
 DIALOGUE_CLOSING_CHOICE_KEYWORDS: tuple[str, ...] = (
@@ -57,26 +60,61 @@ DIALOGUE_CLOSING_CHOICE_KEYWORDS: tuple[str, ...] = (
     "下次再说",
     "先不了",
     "再见",
+    "Nothing",
+    "Anything else",
+    "Maybe later",
+    "Not now",
+    "See you",
+    "Goodbye",
+    "No thanks",
+    "That's all",
+    "I'll get back to you",
+    "get back to you",
+    "Talk later",
 )
 
 DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
-    # 友邻日常互动菜单
+    # 友邻日常互动菜单 / Neighbor menu
     "聊一聊",
     "闲聊",
     "聊天",
+    "Chat",
+    "Talk",
+    "Small talk",
     "送礼",
     "赠礼",
     "送礼物",
     "送份礼物",
     "赠送礼物",
+    "Give Gift",
+    "Send Gift",
+    "Give a gift",
+    "Send a gift",
+    "Gift",
     "友邻服饰",
     "换装",
+    "Neighbor Outfit",
+    "Neighbor Clothing",
+    "Outfit",
+    "Suggest Outfit",
+    "Dress Up",
+    "Change Outfit",
     "搬家",
     "定居",
+    "Move",
+    "Settle Down",
+    "Settle",
     "邀请入住",
+    "Invite to Stay",
+    "Invite to Live",
     "一起散步",
     "邀你同行",
+    "Take a Walk",
+    "Walk Together",
+    "Walk with Me",
     "合影",
+    "Take a Photo",
+    "Photo",
     # 功能 NPC / 商店 / 传送菜单
     "星海旅行",
     "星海航行",
@@ -93,32 +131,74 @@ DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
     "扩建",
     "改造",
     "兑换",
+    "Starsea Voyage",
+    "Starsea Travel",
+    "Go to Starsea",
+    "Go to Galactic Bazaar",
+    "To Galactic Bazaar",
+    "Galactic Bazaar",
+    "Return to Planet",
+    "Back to Planet",
+    "Stroll Around",
+    "Look Around",
+    "Browse",
+    "Shop",
+    "Store",
+    "Buy",
+    "Purchase",
+    "Sell",
+    "Crop Prices",
+    "Produce Prices",
+    "Market Prices",
+    "Break Rocks",
+    "Crush Stone",
+    "Expand",
+    "Renovate",
+    "Remodel",
+    "Exchange",
+    "Redeem",
     # 常见收尾项
     *DIALOGUE_CLOSING_CHOICE_KEYWORDS,
     # 进食确认对话，防止误点继续食用浪费食物
     "继续食用",
     "确定食用",
     "确认食用",
+    "Continue Eating",
+    "Confirm Eating",
+    "Eat Anyway",
+    "Yes, eat",
 )
 
-_KEYWORD_SPLIT_RE = re.compile(r"[,，、;；\s]+")
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+_KEYWORD_SPLIT_RE = re.compile(r"[,，、;；]+")
 _PICKUP_SEP_RE = re.compile(r"[\s·•:：]+")
 _CHOICE_NORM_RE = re.compile(r"[\s·•:：，,。.!！?？~～]+")
 
 
+def _split_keywords(raw: str) -> list[str]:
+    parts = [part.strip() for part in _KEYWORD_SPLIT_RE.split(raw) if part.strip()]
+    tokens: list[str] = []
+    for part in parts:
+        if _CJK_CHAR_RE.search(part):
+            tokens.extend(part.split())
+        else:
+            tokens.append(part)
+    return tokens
+
+
 def _normalize_pickup_text(text: str) -> str:
-    return _PICKUP_SEP_RE.sub("", text or "")
+    return _PICKUP_SEP_RE.sub("", text or "").casefold()
 
 
 def _normalize_choice_text(text: str) -> str:
-    return _CHOICE_NORM_RE.sub("", text or "")
+    return _CHOICE_NORM_RE.sub("", text or "").casefold()
 
 
 def parse_pickup_keywords(raw: str | Iterable[str] | None) -> tuple[str, ...]:
-    """解析逗号/空格/顿号分隔的拾取过滤关键词为去重元组。"""
+    """解析逗号/顿号分隔的拾取过滤关键词为去重元组（英文短语保留空格）。"""
     if raw is None:
         return ()
-    tokens = _KEYWORD_SPLIT_RE.split(raw) if isinstance(raw, str) else list(raw)
+    tokens = _split_keywords(raw) if isinstance(raw, str) else list(raw)
     result: list[str] = []
     seen: set[str] = set()
     for token in tokens:
@@ -132,10 +212,10 @@ def parse_pickup_keywords(raw: str | Iterable[str] | None) -> tuple[str, ...]:
 
 
 def parse_dialogue_choice_keywords(raw: str | Iterable[str] | None) -> tuple[str, ...]:
-    """解析逗号/空格/顿号分隔的对话选项排除词为去重元组。"""
+    """解析逗号/顿号分隔的对话选项排除词为去重元组（英文短语保留空格）。"""
     if raw is None:
         return ()
-    tokens = _KEYWORD_SPLIT_RE.split(raw) if isinstance(raw, str) else list(raw)
+    tokens = _split_keywords(raw) if isinstance(raw, str) else list(raw)
     result: list[str] = []
     seen: set[str] = set()
     for token in tokens:

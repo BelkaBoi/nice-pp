@@ -1,9 +1,9 @@
-name: "ok-pp"
+name: "nice-pp"
 uac: true
 icon: "icons/icon.png"
 profiles:
   - name: "Global"
-    git_url: "https://github.com/os233/ok-pp.git"
+    git_url: "https://github.com/BelkaBoi/nice-pp.git"
     admin: true
     main_script: "main.py"
     requires_python: "3.12"

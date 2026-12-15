@@ -1,10 +1,10 @@
 # 贡献指南
 
-感谢帮助改进 ok-pp。问题与建议请通过 [GitHub Issues](https://github.com/os233/ok-pp/issues) 提交；开始开发前请阅读 [AGENTS.md](AGENTS.md)，其中的安全边界、三模式交互与测试规范同样适用于贡献者。
+感谢帮助改进 nice-pp（ok-pp 的英文优先国际服分支）。问题与建议请通过 [GitHub Issues](https://github.com/BelkaBoi/nice-pp/issues) 提交；开始开发前请阅读 [AGENTS.md](AGENTS.md)，其中的安全边界、三模式交互与测试规范同样适用于贡献者。
 
 ## 开发环境
 
-使用 Windows 与 Python 3.12。基础安装命令见 [README](README.md#快速开始)，已有虚拟环境时始终使用 `.\.venv\Scripts\python.exe`。
+使用 Windows 与 Python 3.12。基础安装命令见 [README](README.md#quick-start)，已有虚拟环境时始终使用 `.\.venv\Scripts\python.exe`。
 
 安装、配置或修复 ok-script 环境前，先按 [官方 Skill 动态发现入口](.agents/skills/ok-script-develop/SKILL.md) 定位当前安装版本的 `setup-env`。没有可用安装时，先读[上游环境指南](https://raw.githubusercontent.com/ok-oldking/ok-script/master/docs/agent-setup.md)。统一检查还需要 pytest 与 Ruff；当前 CI 使用 pytest 9.2.0、Ruff 0.17.6，不要为通过检查而擅自升级运行时依赖或重写锁文件。
 
@@ -26,7 +26,7 @@
 
 此命令依次执行 Ruff 版本检查、全仓 Ruff、全量 pytest、compileall 和 `git diff --check`，任一步失败即停止，不安装包或自动修复代码。单元测试必须隔离真实键鼠、窗口和用户配置；业务变更还需按 [AI 自动化指南](docs/ai-automation.md) 记录适用模式、实际画面变化与未验证范围。
 
-修改文档时检查相对链接、标题锚点与中英文状态是否一致。提交前复核 `git diff`，逐文件 `git add <文件>`。Pull Request 请写清问题、改后行为、真实执行的验证命令和限制；不将日志中的令牌或个人路径直接粘贴到描述中。
+修改文档时检查相对链接、标题锚点与文档状态是否一致。提交前复核 `git diff`，逐文件 `git add <文件>`。Pull Request 请写清问题、改后行为、真实执行的验证命令和限制；不将日志中的令牌或个人路径直接粘贴到描述中。
 
 ## 首版发布说明准备
 

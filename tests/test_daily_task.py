@@ -20,20 +20,20 @@ class TestDailyTask(TaskTestCase):
             self.assertTrue(callable(getattr(self.task, method)))
 
     def test_redeem_codes_strips_blanks_and_duplicates(self):
-        self.task.config["兑换码"] = " ABC123 \n\nXYZ789\nABC123\n"
+        self.task.config["Gift Codes"] = " ABC123 \n\nXYZ789\nABC123\n"
         try:
             self.assertEqual(["ABC123", "XYZ789"], self.task.redeem_codes())
         finally:
-            self.task.config["兑换码"] = ""
+            self.task.config["Gift Codes"] = ""
 
     def test_game_key_reads_global_config(self):
-        self.assertEqual("f", self.task.game_key("交互"))
+        self.assertEqual("f", self.task.game_key("Interact"))
 
     def test_run_skips_steps_without_templates(self):
         self.task.config.reset_to_default()
         self.task.run()
-        self.assertEqual("无", self.task.info_get("完成"))
-        self.assertEqual("、".join(DAILY_STEPS), self.task.info_get("跳过"))
+        self.assertEqual("None", self.task.info_get("Done"))
+        self.assertEqual(", ".join(DAILY_STEPS), self.task.info_get("Skipped"))
 
     def test_real_task_active_time_loop_and_runtime_mode(self):
         self.assertEqual("desktop_background", self.task.runtime_mode)

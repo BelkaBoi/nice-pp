@@ -72,7 +72,7 @@ def test_disconnected_capture_does_not_read_blocking_or_stale_frame(stop_on_bad_
 
     runtime = PPRuntime(DisconnectedTask())
     if stop_on_bad_frame:
-        with pytest.raises(RuntimeError, match="未获取到有效游戏画面"):
+        with pytest.raises(RuntimeError, match="No valid game frame captured"):
             runtime.capture()
     else:
         assert not runtime.capture(stop_on_bad_frame=False).any()

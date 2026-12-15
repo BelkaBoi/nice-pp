@@ -84,7 +84,7 @@ def test_water_boundary_and_lost_coast_are_not_reported_as_rock_failure(monkeypa
     with pytest.raises(StopIteration, match="结束有界探路场景"):
         engine.execute(runtime, {"patrol_only": True, "patrol_profile": "contour_2d_walk"})
     engine._try_smooth_turn_with_streak.assert_not_called()
-    assert not any("石礁掉头失败" in str(call) for call in runtime.log.call_args_list)
+    assert not any("Rock turnaround failed" in str(call) for call in runtime.log.call_args_list)
 
 
 def test_mirrored_coast_has_same_rock_decision():
@@ -153,7 +153,7 @@ def test_patrol_confirms_rock_then_stops_on_failed_turn_and_releases(
     else:
         assert result is False
         engine._try_smooth_turn_with_streak.assert_called_once()
-        assert engine._try_smooth_turn_with_streak.call_args.kwargs["label"] == "前方石礁"
+        assert engine._try_smooth_turn_with_streak.call_args.kwargs["label"] == "Rock ahead"
         assert runtime.capture.call_count == capture_count
     adapter._down.assert_not_called()
     adapter.release.assert_called_once()
@@ -239,7 +239,7 @@ def test_rock_postcheck_respects_existing_smooth_turn_alignment_tolerance(
     monkeypatch.setattr(engine_module, "coastal_forward_progress", lambda *_a, **_k: (0.9, progress))
 
     def on_log(message, **_kw):
-        if message.startswith("石礁掉头复核通过"):
+        if message.startswith("Rock turnaround verified"):
             runtime.stopped = True
 
     runtime.log.side_effect = on_log
@@ -321,7 +321,7 @@ def test_rock_turn_rechecks_before_resuming_and_bounds_recovery(monkeypatch, tar
     engine._turn_around = MagicMock(side_effect=fallback)
 
     def on_log(message, **_kw):
-        if message.startswith("石礁掉头复核通过"):
+        if message.startswith("Rock turnaround verified"):
             actions.append("resume")
             runtime.stopped = True
 

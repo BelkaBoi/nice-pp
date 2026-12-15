@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import re
+
 RARE_TIERS = ("gold", "purple")
 
 GOLD_FISH_NAMES: frozenset[str] = frozenset(
@@ -212,8 +214,135 @@ EXTRA_FISH_NAMES: frozenset[str] = frozenset(
     }
 )
 
+# Official English names for known species (collected from the public Petit Planet wiki/guides).
+ENGLISH_GOLD_FISH_NAMES: frozenset[str] = frozenset(
+    {
+        "Redmoon Snakehead",
+        "Taimen",
+        "Golden Rainbow Trout",
+        "Sockeye Salmon",
+        "Dwarf Snakehead",
+        "Obscure Snakehead",
+        "Ropefish",
+        "Blue Neon Cichlid",
+        "River Tonguesole",
+        "Kaluga",
+        "Arapaima",
+        "Alligator Gar",
+        "Silver Arowana",
+        "Whitespotted Pike",
+        "Blackspotted Pike",
+        "Longtail Butterfly Ray",
+        "Leopard Whipray",
+        "Moonfish",
+        "Peppermint Angelfish",
+        "Yellowfin Tuna",
+        "Rainbow Parrotfish",
+        "Whiptail Stingray",
+        "Bluefin Tuna",
+        "Ocean Sunfish",
+        "Peacock Flounder",
+    }
+)
+
+ENGLISH_PURPLE_FISH_NAMES: frozenset[str] = frozenset(
+    {
+        "Calico Koi",
+        "Rainbow Trout",
+        "Target Puffer",
+        "Golden Puffer",
+        "Red-Line Torpedo Barb",
+        "Fire Eel",
+        "Rose Danio",
+        "Bluegill",
+        "Rice Fish",
+        "Shadow Bass",
+        "White Cloud Minnow",
+        "Golden Wonder Killifish",
+        "Neon Tetra",
+        "Oscar",
+        "Speckled Peacock Bass",
+        "Yellow Dappled Koi",
+        "Light's Bitterling",
+        "Spined Loach",
+        "Chum Salmon",
+        "Pond Smelt",
+        "Cherry Salmon",
+        "Rainbow Shiner",
+        "Gold Leopard Dojo Loach",
+        "Mint Tetra",
+        "Burton's Mouthbrooder",
+        "Shiro Utsuri Koi",
+        "Giant Snakehead",
+        "Golden Pinecone Fish",
+        "Emperor Angelfish",
+        "Large Yellow Croaker",
+        "Spiny Hatchetfish",
+        "Canary Wrasse",
+        "Regal Angelfish",
+        "Leatherjacket Fish",
+        "Four-Line Wrasse",
+        "Yellow Boxfish",
+        "Clownfish",
+        "Cod",
+        "Tiger Puffer",
+        "Smallscale Toothfish",
+        "Red Stingray",
+        "Snowflake Moray",
+        "Leopard Coral Grouper",
+        "King Salmon",
+        "Orangeside Triggerfish",
+        "Half-And-Half Chromis",
+        "Bluespotted Ribbontail Ray",
+        "Red Hind",
+        "Blue Trim Parrotfish",
+        "Blue Tang",
+        "Regal Tang",
+    }
+)
+
+ENGLISH_NORMAL_FISH_NAMES: frozenset[str] = frozenset(
+    {
+        "Grass Carp",
+        "Mosquitofish",
+        "Black Carp",
+        "Black Tilapia",
+        "Red Tilapia",
+        "Sweetfish",
+        "Piranha",
+        "Eel Loach",
+        "Hooksnout Carp",
+        "Sharpbelly",
+        "Noodlefish",
+        "Obscure Pufferfish",
+        "Goldfish",
+        "Red Garra",
+        "Silver Pomfret",
+        "Sardine",
+        "Bay Salmon",
+        "Small Yellow Croaker",
+        "Anchovy",
+        "Milkfish",
+        "Turbot",
+        "Gray Angelfish",
+        "Largetooth Flounder",
+        "Yellowfin Seabream",
+        "Brown-Marbled Grouper",
+        "Yunguo's Grass Carp",
+    }
+)
+
+ENGLISH_FISH_NAMES: frozenset[str] = (
+    ENGLISH_GOLD_FISH_NAMES | ENGLISH_PURPLE_FISH_NAMES | ENGLISH_NORMAL_FISH_NAMES
+)
+_ENGLISH_CANONICAL: dict[str, str] = {name.casefold(): name for name in ENGLISH_FISH_NAMES}
+
 ALL_KNOWN_FISH_NAMES: frozenset[str] = (
-    GOLD_FISH_NAMES | PURPLE_FISH_NAMES | NORMAL_FISH_NAMES | EXTRA_FISH_NAMES
+    GOLD_FISH_NAMES
+    | PURPLE_FISH_NAMES
+    | NORMAL_FISH_NAMES
+    | EXTRA_FISH_NAMES
+    | ENGLISH_FISH_NAMES
 )
 
 _TRAD_TO_SIMP = str.maketrans(
@@ -290,8 +419,14 @@ def normalize_fish_lookup_name(name: str | None) -> str:
         return ""
     if cleaned in GOLD_FISH_NAMES or cleaned in PURPLE_FISH_NAMES or cleaned in NORMAL_FISH_NAMES:
         return cleaned
+    if cleaned in ENGLISH_FISH_NAMES:
+        return cleaned
     simplified = cleaned.translate(_TRAD_TO_SIMP)
-    return _OCR_FISH_ALIASES.get(simplified, simplified)
+    alias = _OCR_FISH_ALIASES.get(simplified)
+    if alias:
+        return alias
+    canonical = _ENGLISH_CANONICAL.get(re.sub(r"\s+", " ", simplified).casefold())
+    return canonical if canonical else simplified
 
 
 def lookup_species_rarity(name: str | None) -> str | None:
@@ -299,11 +434,11 @@ def lookup_species_rarity(name: str | None) -> str | None:
     key = normalize_fish_lookup_name(name)
     if not key:
         return None
-    if key in GOLD_FISH_NAMES:
+    if key in GOLD_FISH_NAMES or key in ENGLISH_GOLD_FISH_NAMES:
         return "gold"
-    if key in PURPLE_FISH_NAMES:
+    if key in PURPLE_FISH_NAMES or key in ENGLISH_PURPLE_FISH_NAMES:
         return "purple"
-    if key in NORMAL_FISH_NAMES:
+    if key in NORMAL_FISH_NAMES or key in ENGLISH_NORMAL_FISH_NAMES:
         return "normal"
     return None
 

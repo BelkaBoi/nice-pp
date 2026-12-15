@@ -492,8 +492,8 @@ class CoastalAdaptiveTracker:
                 changed = True
         if changed:
             return (
-                f"连续巡逻 {int(elapsed)}s 暂未发现鱼影（海面占比 {ocean_ratio * 100:.0f}%），"
-                f"在线自适应微调识鱼灵敏度系数（{prev:.2f} -> {self.global_scale:.2f}）。"
+                f"Patrolled for {int(elapsed)}s with no fish shadow found (sea ratio {ocean_ratio * 100:.0f}%), "
+                f"online adaptive tuning of fish sensitivity ({prev:.2f} -> {self.global_scale:.2f})."
             )
         return None
 
@@ -527,8 +527,8 @@ class CoastalAdaptiveTracker:
         after = self.branch_scale(src)
         if abs(after - prev) >= 0.01:
             return (
-                f"连续 3 次换视角二次确认未命中（疑似水面反光），"
-                f"温和收紧 {src} 分支阈值系数（{prev:.2f} -> {after:.2f}）。"
+                f"3 consecutive second-look verifications missed (likely water glare); "
+                f"gently tightening {src} branch threshold coefficient ({prev:.2f} -> {after:.2f})."
             )
         return None
 
@@ -563,7 +563,7 @@ class CoastalAdaptiveTracker:
             if self.global_scale > 1.0:
                 self.global_scale = max(1.0, round(self.global_scale - 0.04, 4))
             if notes:
-                return f"定点瞄准过程中剔除误检分支并自动收紧：{', '.join(notes)}。"
+                return f"Removed false-positive branches during spot aiming and tightened automatically: {', '.join(notes)}."
             return None
 
         if aim_res.status == "cancelled" and aim_res.cancel_reason == "on_target_miss":
@@ -576,8 +576,8 @@ class CoastalAdaptiveTracker:
             after = self.branch_scale(src)
             if abs(after - prev) >= 0.01:
                 return (
-                    f"浮标覆盖目标但未亮实心环（确认非真鱼），"
-                    f"在线收紧 {src} 分支阈值系数（{prev:.2f} -> {after:.2f}）。"
+                    f"Bobber covered the target but no solid ring appeared (confirmed not a real fish); "
+                    f"online tightening {src} branch threshold coefficient ({prev:.2f} -> {after:.2f})."
                 )
         return None
 
@@ -585,12 +585,12 @@ class CoastalAdaptiveTracker:
         """Compact diagnostic suffix for patrol logs when online adaptation is active."""
         parts: list[str] = []
         if self.last_ocean_mode == "ema_tracked":
-            parts.append(f"EMA海面追踪中(V≈{self.ema_v:.0f})")
+            parts.append(f"EMA sea tracking (V≈{self.ema_v:.0f})")
         if abs(self.global_scale - 1.0) >= 0.01:
-            parts.append(f"灵敏度系数 {self.global_scale:.2f}")
+            parts.append(f"sensitivity {self.global_scale:.2f}")
         if self.hit_count > 0 or self.false_positive_count > 0:
-            parts.append(f"闭环命中/误检 {self.hit_count}/{self.false_positive_count}")
-        return "，".join(parts)
+            parts.append(f"closed-loop hits/false positives {self.hit_count}/{self.false_positive_count}")
+        return ", ".join(parts)
 
 
 def build_hud_mask(h: int, w: int) -> np.ndarray:
@@ -3504,9 +3504,9 @@ def aim_and_cast_reticle(
                 if missing_ret_streak >= max_missing:
                     cancel_reason = "no_reticle"
                     if strict:
-                        runtime.log("按住抛竿后未识别到抛竿落点指示器，取消本次瞄准。", detail=True)
+                        runtime.log("Cast reticle indicator not recognized after holding to cast; cancelling this aim.", detail=True)
                     else:
-                        runtime.log("未识别到抛竿落点指示器，直接按常规抛竿松手。", detail=True)
+                        runtime.log("Cast reticle indicator not recognized; releasing to cast normally.", detail=True)
                     break
                 runtime.sleep(0.07)
                 continue
@@ -3604,7 +3604,7 @@ def aim_and_cast_reticle(
                                 last_aim_frame = post
                                 hit_cast = True
                                 runtime.log(
-                                    f"抛竿落点已收心至鱼影中心附近并实线锁定（偏移 {edge_dist:.0f}px→居中），立即松手抛竿。",
+                                    f"Cast reticle centered near fish and locked solid (offset {edge_dist:.0f}px -> centered); releasing to cast immediately.",
                                     detail=True,
                                 )
                                 break
@@ -3620,7 +3620,7 @@ def aim_and_cast_reticle(
                                 last_aim_frame = back
                                 hit_cast = True
                                 runtime.log(
-                                    f"抛竿收心回退至原实线锁定点（cov={back_ret.coverage:.2f}, tr={back_ret.transitions}），立即松手抛竿。",
+                                    f"Cast reticle stepped back to original solid lock (cov={back_ret.coverage:.2f}, tr={back_ret.transitions}); releasing to cast immediately.",
                                     detail=True,
                                 )
                                 break
@@ -3671,7 +3671,7 @@ def aim_and_cast_reticle(
                             last_aim_frame = post
                             hit_cast = True
                             runtime.log(
-                                f"抛竿落点已带提前量实线命中游动鱼影（v={fish_speed_now:.0f}px/s），立即松手抛竿。",
+                                f"Cast reticle hit moving fish with lead compensation (v={fish_speed_now:.0f}px/s); releasing to cast immediately.",
                                 detail=True,
                             )
                             break
@@ -3688,7 +3688,7 @@ def aim_and_cast_reticle(
                             last_aim_frame = back
                             hit_cast = True
                             runtime.log(
-                                f"抛竿落点实线命中鱼影（cov={back_ret.coverage:.2f}, tr={back_ret.transitions}），立即松手抛竿。",
+                                f"Cast reticle solid hit on fish (cov={back_ret.coverage:.2f}, tr={back_ret.transitions}); releasing to cast immediately.",
                                 detail=True,
                             )
                             break
@@ -3698,7 +3698,7 @@ def aim_and_cast_reticle(
                 drop_xy = (ret.cx, ret.cy)
                 hit_ring_diag = (ret.coverage, ret.transitions, ret.inner_bright)
                 runtime.log(
-                    f"抛竿落点实线命中鱼影（cov={ret.coverage:.2f}, tr={ret.transitions}），立即松手抛竿。",
+                    f"Cast reticle solid hit on fish (cov={ret.coverage:.2f}, tr={ret.transitions}); releasing to cast immediately.",
                     detail=True,
                 )
                 break
@@ -3891,7 +3891,7 @@ def aim_and_cast_reticle(
                         probe_anchor = None
                         probe_stuck_steps = 0
                         runtime.log(
-                            "微扫探测期间抛竿落点连续未移动（达最大抛竿半径），放弃该目标继续巡逻。",
+                            "Cast reticle did not move during micro-probe (max cast radius reached); abandoning target and resuming patrol.",
                             detail=True,
                         )
                         break
@@ -3914,7 +3914,7 @@ def aim_and_cast_reticle(
 
                 if strict and clamped_streak >= 3:
                     cancel_reason = "out_of_range"
-                    runtime.log("抛竿落点已达最大抛竿半径仍未命中目标鱼影，放弃该目标继续巡逻。", detail=True)
+                    runtime.log("Cast reticle reached max cast radius without hitting the target fish; abandoning target and resuming patrol.", detail=True)
                     break
                 if (not strict) and (not sweeping) and clamped_streak >= 3:
                     sweeping = True
@@ -3981,8 +3981,8 @@ def aim_and_cast_reticle(
                         if strict:
                             cancel_reason = "on_target_miss"
                             runtime.log(
-                                "抛竿落点已环绕目标 6 方向微扫但虚线未变实线，判定并非真鱼影，取消抛竿继续巡逻"
-                                f"（最佳 cov={best_ring_diag[0]:.2f}, tr={best_ring_diag[1]}, ib={best_ring_diag[2]}, 面积={target_area}）。",
+                                "Cast reticle swept 6 directions around target but stayed dashed; not a real fish, cancelling cast and resuming patrol"
+                                f" (best cov={best_ring_diag[0]:.2f}, tr={best_ring_diag[1]}, ib={best_ring_diag[2]}, area={target_area}).",
                                 detail=True,
                             )
                             break
@@ -4041,7 +4041,7 @@ def aim_and_cast_reticle(
             if strict or abort_triggered:
                 if cancel_reason is None:
                     runtime.log(
-                        f"闭环瞄准超时未触发实线命中（最佳 cov={best_ring_diag[0]:.2f}, tr={best_ring_diag[1]}, ib={best_ring_diag[2]}），取消本次抛竿。",
+                        f"Closed-loop aiming timed out without a solid hit (best cov={best_ring_diag[0]:.2f}, tr={best_ring_diag[1]}, ib={best_ring_diag[2]}); cancelling this cast.",
                         detail=True,
                     )
 
@@ -4090,7 +4090,7 @@ def aim_and_cast_reticle(
                             last_aim_frame = chk
                             hit_cast = True
                             runtime.log(
-                                f"回拉取消途中抛竿落点实线命中鱼影（cov={r_chk.coverage:.2f}, tr={r_chk.transitions}），立即松手抛竿。",
+                                f"Cast reticle solid hit on fish while pulling to cancel (cov={r_chk.coverage:.2f}, tr={r_chk.transitions}); releasing to cast immediately.",
                                 detail=True,
                             )
                             break
@@ -4132,7 +4132,7 @@ def aim_and_cast_reticle(
                             last_aim_frame = chk
                             hit_cast = True
                             runtime.log(
-                                f"回拉取消途中抛竿落点实线命中鱼影（cov={r_chk.coverage:.2f}, tr={r_chk.transitions}），立即松手抛竿。",
+                                f"Cast reticle solid hit on fish while pulling to cancel (cov={r_chk.coverage:.2f}, tr={r_chk.transitions}); releasing to cast immediately.",
                                 detail=True,
                             )
                             break

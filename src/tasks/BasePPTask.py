@@ -132,7 +132,7 @@ class BasePPTask(BaseTask):
             return
         hwnd = self._hwnd_adapter()
         if hwnd is not None and not hwnd.exists:
-            raise TaskDisabledException("游戏窗口已断开")
+            raise TaskDisabledException("Game window disconnected")
 
     def loop(
         self,

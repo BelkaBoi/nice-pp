@@ -43,7 +43,7 @@ def _make_mock_task(*, enabled: bool = True, paused: bool = False, executor=None
         key_up_action=MagicMock(return_value=True),
         release_all_inputs=MagicMock(),
         normalize_key_name=lambda k: str(k).lower(),
-        game_key=lambda name: "lshift" if name == "冲刺" else "f",
+        game_key=lambda name: "lshift" if name == "Sprint" else "f",
     )
 
 
@@ -231,13 +231,13 @@ def test_resident_update_info_panel_deduplicates_unchanged_snapshots():
     task._last_info_snapshot = None
     task.info_set = MagicMock()
 
-    task._update_info_panel(["自动对话"])
-    task._update_info_panel(["自动对话"])
-    task._update_info_panel(["自动对话"])
+    task._update_info_panel(["Auto-Dialogue"])
+    task._update_info_panel(["Auto-Dialogue"])
+    task._update_info_panel(["Auto-Dialogue"])
     assert task.info_set.call_count == 2
 
     task._counts["dialogue"] = 1
-    task._update_info_panel(["自动对话"])
+    task._update_info_panel(["Auto-Dialogue"])
     assert task.info_set.call_count == 4
 
 

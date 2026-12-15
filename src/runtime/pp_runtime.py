@@ -29,35 +29,35 @@ FULL_ROI = (0, 0, 1280, 720)
 
 # 逻辑动作名 -> ok-pp 全局「游戏按键」配置键名与默认值
 ACTION_TO_CONFIG_KEY: dict[str, tuple[str, str]] = {
-    "phone": ("手机", "esc"),
-    "menu": ("手机", "esc"),
-    "tool_ring": ("工具环", "tab"),
-    "backpack": ("背包", "e"),
-    "footprints": ("络米足迹", "l"),
-    "star_bay": ("星湾", "x"),
-    "camera": ("相机", "c"),
-    "map": ("地图", "m"),
-    "memo": ("备忘录", "j"),
-    "emote": ("表情动作", "q"),
-    "action_wheel": ("表情动作", "q"),
-    "life_guide": ("生活指南", "g"),
-    "events": ("活动中心", "f2"),
-    "gacha": ("星海唤舟", "f3"),
-    "interact": ("交互", "f"),
-    "skip": ("交互", "f"),
-    "jump": ("翻越", "space"),
-    "food": ("便携餐食", "z"),
-    "cursor": ("显示鼠标", "lalt"),
-    "stow_tool": ("快速收起工具", "r"),
-    "slow_walk": ("慢走", "lctrl"),
-    "sprint": ("冲刺", "lshift"),
-    "forward": ("前进", "w"),
-    "left": ("向左", "a"),
-    "backward": ("后退", "s"),
-    "right": ("向右", "d"),
-    "primary_action": ("主动作", "left"),
-    "secondary_action": ("冲刺", "right"),
-    "chat": ("聊天", "enter"),
+    "phone": ("Phone", "esc"),
+    "menu": ("Phone", "esc"),
+    "tool_ring": ("Tool Ring", "tab"),
+    "backpack": ("Backpack", "e"),
+    "footprints": ("Loomi Footprints", "l"),
+    "star_bay": ("Star Bay", "x"),
+    "camera": ("Camera", "c"),
+    "map": ("Map", "m"),
+    "memo": ("Memo", "j"),
+    "emote": ("Emote", "q"),
+    "action_wheel": ("Emote", "q"),
+    "life_guide": ("Life Guide", "g"),
+    "events": ("Event Center", "f2"),
+    "gacha": ("Starsea Voyage", "f3"),
+    "interact": ("Interact", "f"),
+    "skip": ("Interact", "f"),
+    "jump": ("Vault", "space"),
+    "food": ("Portable Food", "z"),
+    "cursor": ("Show Cursor", "lalt"),
+    "stow_tool": ("Quick Stow Tool", "r"),
+    "slow_walk": ("Slow Walk", "lctrl"),
+    "sprint": ("Sprint", "lshift"),
+    "forward": ("Forward", "w"),
+    "left": ("Left", "a"),
+    "backward": ("Backward", "s"),
+    "right": ("Right", "d"),
+    "primary_action": ("Primary Action", "left"),
+    "secondary_action": ("Sprint", "right"),
+    "chat": ("Chat", "enter"),
 }
 
 _MOUSE_BUTTON_NAMES = {
@@ -392,7 +392,7 @@ class PPInputAdapter:
             try:
                 self.task.key_up_action(key)
             except Exception as exc:
-                logger.exception("释放键盘输入失败")
+                logger.exception("Failed to release keyboard input")
                 if first_error is None:
                     first_error = exc
         self.held.clear()
@@ -400,7 +400,7 @@ class PPInputAdapter:
             try:
                 self.task.mouse_up_action(key=btn)
             except Exception as exc:
-                logger.exception("释放鼠标输入失败")
+                logger.exception("Failed to release mouse input")
                 if first_error is None:
                     first_error = exc
         self.buttons.clear()
@@ -505,7 +505,7 @@ class PPRuntime:
         norm = normalize_frame_720p(raw)
         if norm is None:
             if stop_on_bad_frame:
-                raise RuntimeError("未获取到有效游戏画面")
+                raise RuntimeError("No valid game frame captured")
             return np.zeros((720, 1280, 3), dtype=np.uint8)
         self._last_frame_720p = norm
         self._last_frame_client = raw
@@ -711,15 +711,16 @@ class PPRuntime:
             return None
         hits = self.ocr(roi=roi, frame=frame)
         for pattern in pattern_list:
+            folded_pattern = str(pattern).casefold()
             for hit in hits:
                 if regex:
                     if re.search(pattern, hit.text):
                         return hit
                 elif exact:
-                    if hit.text == pattern:
+                    if hit.text.casefold() == folded_pattern:
                         return hit
                 else:
-                    if pattern in hit.text:
+                    if folded_pattern in hit.text.casefold():
                         return hit
         return None
 

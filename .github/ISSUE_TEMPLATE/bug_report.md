@@ -18,7 +18,7 @@ assignees: ""
 
 ## 环境
 
-- ok-pp 版本或提交号：
+- nice-pp 版本或提交号：
 - Windows 版本与版本类型（家庭版 / 专业版等）：
 - 启动渠道（Google Play / 官方启动器 / 直接启动）：
 - 运行模式（宿主控 ChildSession / ChildSession 内部 / 普通桌面）：

@@ -31,8 +31,10 @@ from src.tasks.BasePPTask import BasePPTask
 from src.vision.claim_assist import (
     ENCYCLOPEDIA_CAPSULE_ROI,
     ENCYCLOPEDIA_CATEGORY_KEYWORDS,
+    ENCYCLOPEDIA_HEADER_KEYWORDS,
     ENCYCLOPEDIA_HEADER_ROI,
     ENCYCLOPEDIA_MAIN_BADGE_ROI,
+    ENCYCLOPEDIA_PROGRESS_KEYWORDS,
     ENCYCLOPEDIA_RETURN_PT,
     FOOTPRINTS_HEADER_KEYWORDS,
     FOOTPRINTS_HEADER_ROI,
@@ -45,10 +47,11 @@ from src.vision.claim_assist import (
     find_gift_badges_roi,
     is_encyclopedia_bar_expanded,
     is_encyclopedia_main_header,
+    is_encyclopedia_value_header,
 )
 from src.vision.paths import data_path, vision_path
 
-GROUP_DAILY = "日常领奖"
+GROUP_DAILY = "Daily Claims"
 
 PHONE_APPS_ROI = (90, 140, 410, 440)
 PHONE_DOCK_ROI = (100, 570, 390, 90)
@@ -102,10 +105,110 @@ REDEEM_CONFIRM_ROI = (520, 420, 240, 85)
 REDEEM_CONFIRM_FALLBACK = (639, 458)
 REDEEM_MODAL_CLOSE_PT = (859, 212)
 
-PHONE_APP_KEYWORDS = ("奇物商城", "星海唤舟", "络米足迹", "万象收藏", "星订单", "小栖地")
-MAIN_HUD_KEYWORDS = ("星湾", "络米足迹", "背包", "街市导览")
-SAFE_CLAIM_KEYWORDS = ("一键领取", "全部领取", "领取全部", "领取奖励", "领奖", "签到", "领取")
-FORBIDDEN_BUTTON_KEYWORDS = ("购买", "充值", "前往", "去完成", "解锁", "兑换", "抽取", "祈愿")
+PHONE_APP_KEYWORDS = (
+    "奇物商城",
+    "星海唤舟",
+    "络米足迹",
+    "万象收藏",
+    "星订单",
+    "小栖地",
+    "Curio Emporium",
+    "Starsea Call",
+    "Loomix Footprints",
+    "Footprints",
+    "Omnidex",
+    "StarDash",
+    "Cozy",
+    "Haven",
+)
+MAIN_HUD_KEYWORDS = (
+    "星湾",
+    "络米足迹",
+    "背包",
+    "街市导览",
+    "Star Bay",
+    "Loomix Footprints",
+    "Footprints",
+    "Backpack",
+    "Bag",
+    "Inventory",
+    "Bazaar Guide",
+)
+SAFE_CLAIM_KEYWORDS = (
+    "一键领取",
+    "全部领取",
+    "领取全部",
+    "领取奖励",
+    "领奖",
+    "签到",
+    "领取",
+    "Claim All",
+    "Claim Rewards",
+    "Claim Reward",
+    "Claim",
+    "Check In",
+    "Check-In",
+    "Sign In",
+)
+FORBIDDEN_BUTTON_KEYWORDS = (
+    "购买",
+    "充值",
+    "前往",
+    "去完成",
+    "解锁",
+    "兑换",
+    "抽取",
+    "祈愿",
+    "Purchase",
+    "Buy",
+    "Top Up",
+    "Go Now",
+    "Go To",
+    "Go Complete",
+    "Unlock",
+    "Redeem",
+    "Draw",
+    "Wish",
+)
+EVENT_HEADER_KEYWORDS = ("活动中心", "Event Center")
+MAIL_HEADER_KEYWORDS = (
+    "飞件箱",
+    "日常飞件",
+    "系统飞件",
+    "PuffPost",
+    "Mailbox",
+    "Daily Mail",
+    "System Mail",
+    "Mail",
+)
+MAIL_DAILY_TAB_KEYWORDS = ("日常飞件", "Daily", "Daily Mail")
+MAIL_SYS_TAB_KEYWORDS = ("系统飞件", "System", "System Mail")
+MAIL_CLAIM_ALL_KEYWORDS = ("领取全部", "一键领取", "Claim All", "Claim")
+MAIL_DELETE_READ_KEYWORDS = ("删除已读", "Delete Read")
+CONFIRM_KEYWORDS = ("确认", "确定", "Confirm", "OK")
+REDEEM_MODAL_TITLE_KEYWORDS = (
+    "请输入兑换码",
+    "输入兑换码",
+    "Enter Redemption Code",
+    "Enter Redeem Code",
+    "Redemption Code",
+    "Redeem Code",
+)
+REDEEM_GO_KEYWORDS = ("前往兑换", "Redeem", "Redemption Code", "Redeem Code")
+SETTINGS_HEADER_KEYWORDS = ("设置", "Settings")
+REDEEM_RESULT_TITLE_KEYWORDS = (
+    "兑换提示",
+    "确认",
+    "Redemption Result",
+    "Redeem Result",
+    "Redemption",
+    "Notice",
+    "Confirm",
+)
+REDEEM_SUCCESS_HINTS = ("成功", "success", "successfully", "succeeded", "redeemed")
+BAZAAR_GUIDE_KEYWORDS = ("街市导览", "每日交游", "Bazaar Guide", "Daily Mingle")
+BAZAAR_CAP_KEYWORDS = ("上限", "Limit", "Max")
+CLAIM_BUTTON_KEYWORDS = ("领取", "Claim")
 
 REDEEM_NON_TERMINAL_HINTS = (
     "频繁",
@@ -127,6 +230,27 @@ REDEEM_NON_TERMINAL_HINTS = (
     "暂未",
     "未成功",
     "不成功",
+    "too frequent",
+    "frequent",
+    "cooldown",
+    "network",
+    "server",
+    "connection",
+    "timeout",
+    "timed out",
+    "busy",
+    "try again",
+    "later",
+    "system error",
+    "system maintenance",
+    "maintenance",
+    "not yet",
+    "not open",
+    "not available",
+    "unsuccessful",
+    "failed",
+    "failure",
+    "unable",
 )
 REDEEM_DEFINITE_TERMINAL_KEYWORDS = (
     "兑换成功",
@@ -147,8 +271,34 @@ REDEEM_DEFINITE_TERMINAL_KEYWORDS = (
     "输入错误",
     "有误",
     "不匹配",
+    "redeemed successfully",
+    "redemption successful",
+    "successfully redeemed",
+    "code redeemed",
+    "already used",
+    "used",
+    "already redeemed",
+    "already claimed",
+    "already received",
+    "fully claimed",
+    "out of stock",
+    "no longer available",
+    "repeated redemption",
+    "duplicate redemption",
+    "duplicate",
+    "expired",
+    "invalid",
+    "not found",
+    "does not exist",
+    "redemption code error",
+    "invalid code",
+    "incorrect code",
+    "wrong code",
+    "format error",
+    "mismatch",
+    "limit reached",
 )
-REDEEM_FALLBACK_TERMINAL_KEYWORDS = ("成功", "重复", "无效")
+REDEEM_FALLBACK_TERMINAL_KEYWORDS = ("成功", "重复", "无效", "success", "redeemed", "invalid", "duplicate")
 
 
 def _load_bgr(*parts: str) -> np.ndarray | None:
@@ -269,7 +419,7 @@ def _finish_phone_subpage(runtime: PPRuntime) -> bool:
     """领奖任务完成后统一返回大世界，不把手机页残留给下一项任务。"""
     returned = _return_to_main_hud(runtime)
     if not returned and not runtime.stopped:
-        runtime.log("未能确认返回大世界，任务收尾未完成。")
+        runtime.log("Could not confirm return to the overworld; task cleanup incomplete.")
     return returned
 
 
@@ -460,16 +610,16 @@ def mark_redeem_code_done(code: str) -> None:
 
 def is_terminal_redeem_message(msg_text: str) -> bool:
     """判定兑换返回提示是否为终态（成功/已使用/过期/无效），瞬时网络或冷却提示返回 False。"""
-    text = str(msg_text or "").strip()
+    text = str(msg_text or "").strip().casefold()
     if not text:
         return False
-    if any(kw in text for kw in ("未开启", "尚未开启", "暂未开启")):
+    if any(kw.casefold() in text for kw in ("未开启", "尚未开启", "暂未开启", "not yet open", "not open", "not available")):
         return False
-    if any(kw in text for kw in REDEEM_DEFINITE_TERMINAL_KEYWORDS):
+    if any(kw.casefold() in text for kw in REDEEM_DEFINITE_TERMINAL_KEYWORDS):
         return True
-    if any(kw in text for kw in REDEEM_NON_TERMINAL_HINTS):
+    if any(kw.casefold() in text for kw in REDEEM_NON_TERMINAL_HINTS):
         return False
-    return any(kw in text for kw in REDEEM_FALLBACK_TERMINAL_KEYWORDS)
+    return any(kw.casefold() in text for kw in REDEEM_FALLBACK_TERMINAL_KEYWORDS)
 
 
 def _has_redeem_inline_error(frame: np.ndarray) -> bool:
@@ -488,7 +638,9 @@ def _wait_redeem_submit_ready(runtime: PPRuntime, timeout: float = 7.5) -> bool:
             return False
         hits = runtime.ocr(roi=REDEEM_SUBMIT_ROI, frame=frame)
         text = "".join(h.text.strip() for h in hits)
-        if "兑换" in text and not any(ch in text for ch in ("(", "（", "s", "S", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9")):
+        low = text.casefold()
+        is_redeem = "兑换" in text or "redeem" in low or "confirm" in low
+        if is_redeem and not any(ch in text for ch in ("(", "（", "s", "S", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9")):
             return True
         if task_time.monotonic() >= deadline:
             return False
@@ -502,44 +654,47 @@ def _wait_redeem_submit_ready(runtime: PPRuntime, timeout: float = 7.5) -> bool:
 def run_claim_mail(runtime: PPRuntime, *, delete_read: bool = False) -> bool:
     """领取飞件箱（日常飞件 + 系统飞件，可选删除已读）。"""
     mail_tpl = _load_bgr("ui", "phone_mail.png")
-    runtime.log("开始执行【领取飞件箱】……")
+    runtime.log("Starting Claim Mailbox...")
     frame = _safe_capture(runtime)
     if frame is None:
-        runtime.log("未获取到游戏画面，跳过领取飞件箱。")
+        runtime.log("No game frame captured; skipping Claim Mailbox.")
         return False
 
-    in_mail = runtime.find_text(("飞件箱", "日常飞件", "系统飞件"), roi=(20, 15, 480, 120), frame=frame) is not None
+    in_mail = runtime.find_text(MAIL_HEADER_KEYWORDS, roi=(20, 15, 480, 120), frame=frame) is not None
     if not in_mail:
         if not _ensure_phone_open(runtime):
-            runtime.log("未能打开手机界面，跳过领取飞件箱。")
+            runtime.log("Could not open the phone UI; skipping Claim Mailbox.")
             return False
         frame = _safe_capture(runtime)
         mail_pt = _match_template_center(frame, mail_tpl, PHONE_DOCK_ROI, threshold=0.74) or PHONE_MAIL_FALLBACK
         runtime.click(mail_pt[0], mail_pt[1], post_delay=0.9)
-        if runtime.wait_for_text(("飞件箱", "日常飞件", "系统飞件"), roi=(20, 15, 480, 120), timeout=4.0) is None:
-            runtime.log("未检测到飞件箱界面，已安全返回。")
+        if runtime.wait_for_text(MAIL_HEADER_KEYWORDS, roi=(20, 15, 480, 120), timeout=4.0) is None:
+            runtime.log("Mailbox UI not detected; returned safely.")
             _finish_phone_subpage(runtime)
             return False
 
     claimed_tabs: list[str] = []
-    for tab_name, tab_fallback in (("日常飞件", MAIL_DAILY_TAB_FALLBACK), ("系统飞件", MAIL_SYS_TAB_FALLBACK)):
+    for tab_name, tab_keywords, tab_fallback in (
+        ("Daily Mail", MAIL_DAILY_TAB_KEYWORDS, MAIL_DAILY_TAB_FALLBACK),
+        ("System Mail", MAIL_SYS_TAB_KEYWORDS, MAIL_SYS_TAB_FALLBACK),
+    ):
         if runtime.stopped:
             return False
-        if runtime.click_text(tab_name, roi=MAIL_TABS_ROI, post_delay=0.6) is None:
+        if runtime.click_text(tab_keywords, roi=MAIL_TABS_ROI, post_delay=0.6) is None:
             runtime.click(tab_fallback[0], tab_fallback[1], post_delay=0.6)
-        if runtime.click_text(("领取全部", "一键领取"), roi=MAIL_CLAIM_ALL_ROI, post_delay=0.8) is None:
+        if runtime.click_text(MAIL_CLAIM_ALL_KEYWORDS, roi=MAIL_CLAIM_ALL_ROI, post_delay=0.8) is None:
             runtime.click(MAIL_CLAIM_ALL_FALLBACK[0], MAIL_CLAIM_ALL_FALLBACK[1], post_delay=0.8)
-        dismiss_reward_popup(runtime, ("飞件箱", "日常飞件", "系统飞件"), (20, 15, 480, 120))
+        dismiss_reward_popup(runtime, MAIL_HEADER_KEYWORDS, (20, 15, 480, 120))
         claimed_tabs.append(tab_name)
 
         if delete_read:
-            if runtime.click_text("删除已读", roi=MAIL_DELETE_READ_ROI, post_delay=0.6) is None:
+            if runtime.click_text(MAIL_DELETE_READ_KEYWORDS, roi=MAIL_DELETE_READ_ROI, post_delay=0.6) is None:
                 runtime.click(MAIL_DELETE_READ_FALLBACK[0], MAIL_DELETE_READ_FALLBACK[1], post_delay=0.6)
-            runtime.click_text(("确认", "确定"), roi=(380, 320, 520, 260), post_delay=0.5)
+            runtime.click_text(CONFIRM_KEYWORDS, roi=(380, 320, 520, 260), post_delay=0.5)
 
     returned = _finish_phone_subpage(runtime)
-    suffix = "（并清理已读）" if delete_read else ""
-    runtime.log(f"【领取飞件箱】完成：已处理 {' / '.join(claimed_tabs)}{suffix}。")
+    suffix = " (and deleting read mail)" if delete_read else ""
+    runtime.log(f"[Claim Mailbox] Done: processed {' / '.join(claimed_tabs)}{suffix}.")
     return returned
 
 
@@ -553,12 +708,15 @@ def _claim_safe_event_buttons(runtime: PPRuntime) -> int:
             break
         hits = runtime.ocr(roi=EVENTS_CONTENT_ROI, frame=frame)
         target = None
-        for kw in SAFE_CLAIM_KEYWORDS:
-            for hit in hits:
-                text = hit.text.strip()
-                if any(bad in text for bad in FORBIDDEN_BUTTON_KEYWORDS):
-                    continue
-                if text == kw or (len(text) <= 6 and kw in text):
+        for hit in hits:
+            text = hit.text.strip()
+            low = text.casefold()
+            if any(bad.casefold() in low for bad in FORBIDDEN_BUTTON_KEYWORDS):
+                continue
+            for kw in SAFE_CLAIM_KEYWORDS:
+                k = kw.casefold()
+                short_enough = len(low) <= max(6, len(k) + 6)
+                if low == k or (short_enough and k in low):
                     target = hit
                     break
             if target is not None:
@@ -566,7 +724,7 @@ def _claim_safe_event_buttons(runtime: PPRuntime) -> int:
         if target is None:
             break
         runtime.click_box(target.box, post_delay=0.8)
-        dismiss_reward_popup(runtime, ("活动中心",), EVENTS_HEADER_ROI)
+        dismiss_reward_popup(runtime, EVENT_HEADER_KEYWORDS, EVENTS_HEADER_ROI)
         claimed += 1
     return claimed
 
@@ -582,7 +740,7 @@ def _handle_seven_tea(runtime: PPRuntime) -> int:
         if _is_card_claimed(frame, cx, cy):
             continue
         runtime.click(cx, cy, post_delay=0.75)
-        if dismiss_reward_popup(runtime, ("活动中心",), EVENTS_HEADER_ROI):
+        if dismiss_reward_popup(runtime, EVENT_HEADER_KEYWORDS, EVENTS_HEADER_ROI):
             clicked += 1
         break
     return clicked
@@ -590,28 +748,28 @@ def _handle_seven_tea(runtime: PPRuntime) -> int:
 
 def run_claim_events(runtime: PPRuntime) -> bool:
     """活动中心签到与安全领奖（树下七日七盏茶 + 红点活动安全领取）。"""
-    runtime.log("开始执行【活动中心签到与领奖】……")
+    runtime.log("Starting Event Center Check-In & Rewards...")
     frame = _safe_capture(runtime)
     if frame is None:
-        runtime.log("未获取到游戏画面，跳过活动中心。")
+        runtime.log("No game frame captured; skipping Event Center.")
         return False
 
-    in_events = runtime.find_text("活动中心", roi=EVENTS_HEADER_ROI, frame=frame) is not None
+    in_events = runtime.find_text(EVENT_HEADER_KEYWORDS, roi=EVENTS_HEADER_ROI, frame=frame) is not None
     if not in_events:
         opened_via_shortcut = False
         if not runtime._use_background_input() and _is_main_hud(runtime, frame):
             runtime.press_key("events", post_delay=1.0)
-            opened_via_shortcut = runtime.wait_for_text("活动中心", roi=EVENTS_HEADER_ROI, timeout=2.5) is not None
+            opened_via_shortcut = runtime.wait_for_text(EVENT_HEADER_KEYWORDS, roi=EVENTS_HEADER_ROI, timeout=2.5) is not None
         if not opened_via_shortcut:
             if not _ensure_phone_open(runtime):
-                runtime.log("未能打开手机界面，跳过活动中心。")
+                runtime.log("Could not open the phone UI; skipping Event Center.")
                 return False
-            if runtime.click_text("活动中心", roi=PHONE_APPS_ROI, post_delay=1.0) is None:
-                runtime.log("未在手机界面识别到「活动中心」，已安全返回。")
+            if runtime.click_text(EVENT_HEADER_KEYWORDS, roi=PHONE_APPS_ROI, post_delay=1.0) is None:
+                runtime.log("Event Center not found in the phone UI; returned safely.")
                 _finish_phone_subpage(runtime)
                 return False
-            if runtime.wait_for_text("活动中心", roi=EVENTS_HEADER_ROI, timeout=4.5) is None:
-                runtime.log("未能进入活动中心，已安全返回。")
+            if runtime.wait_for_text(EVENT_HEADER_KEYWORDS, roi=EVENTS_HEADER_ROI, timeout=4.5) is None:
+                runtime.log("Could not enter Event Center; returned safely.")
                 _finish_phone_subpage(runtime)
                 return False
 
@@ -641,17 +799,22 @@ def run_claim_events(runtime: PPRuntime) -> bool:
             visited_labels.add(label)
             px, py, pw, ph = box
             pill_roi = (max(0, px - 25), max(0, py - 22), min(250, pw + 75), min(70, ph + 36))
+            low_label = label.casefold()
+            is_seven_tea = any(
+                kw.casefold() in low_label for kw in ("七日", "七盏茶", "Seven Cups", "Seven-Day", "7-Day", "Tea Beneath")
+            )
             should_visit = (
-                "七日" in label
-                or "七盏茶" in label
-                or "成长礼" in label
-                or "签到" in label
+                is_seven_tea
+                or any(
+                    kw.casefold() in low_label
+                    for kw in ("成长礼", "签到", "Growth", "Check-In", "Check In", "Sign In")
+                )
                 or _has_red_dot(frame, pill_roi)
             )
             if not should_visit:
                 continue
             runtime.click_box(box, post_delay=0.75)
-            if "七日" in label or "七盏茶" in label:
+            if is_seven_tea:
                 total_claimed += _handle_seven_tea(runtime)
             total_claimed += _claim_safe_event_buttons(runtime)
             frame = _safe_capture(runtime)
@@ -659,17 +822,17 @@ def run_claim_events(runtime: PPRuntime) -> bool:
                 break
 
     returned = _finish_phone_subpage(runtime)
-    runtime.log(f"【活动中心签到与领奖】完成：共触发安全领奖/签到 {total_claimed} 次。")
+    runtime.log(f"[Event Center Check-In & Rewards] Done: safe claim/check-in actions triggered {total_claimed} times.")
     return returned
 
 
 def run_claim_footprints(runtime: PPRuntime) -> bool:
     """打开足迹手册并领取常驻里程碑与每日星球绕圈奖励。"""
     badge_tpl = _load_bgr("ui", "gift_badge.png")
-    runtime.log("开始执行【领取足迹手册】……")
+    runtime.log("Starting Claim Loomi Footprints...")
     frame = _safe_capture(runtime)
     if frame is None:
-        runtime.log("未获取到游戏画面，跳过领取足迹手册。")
+        runtime.log("No game frame captured; skipping Claim Loomi Footprints.")
         return False
 
     in_fp = runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame) is not None
@@ -682,16 +845,16 @@ def run_claim_footprints(runtime: PPRuntime) -> bool:
                     runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.0) is not None
                 )
             if (not opened_via_shortcut) and (
-                runtime.click_text("络米足迹", roi=FOOTPRINTS_HUD_ENTRY_ROI, post_delay=1.0) is not None
+                runtime.click_text(("络米足迹", "Loomix Footprints", "Footprints"), roi=FOOTPRINTS_HUD_ENTRY_ROI, post_delay=1.0) is not None
             ):
                 opened_via_shortcut = (
                     runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5)
                     is not None
                 )
         if not opened_via_shortcut and _ensure_phone_open(runtime):
-            runtime.click_text("络米足迹", roi=PHONE_APPS_ROI, post_delay=1.0)
+            runtime.click_text(("络米足迹", "Loomix Footprints", "Footprints"), roi=PHONE_APPS_ROI, post_delay=1.0)
         if runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=4.0) is None:
-            runtime.log("未能打开「足迹手册」，已安全返回。")
+            runtime.log("Could not open Loomi Footprints; returned safely.")
             _finish_phone_subpage(runtime)
             return False
 
@@ -703,33 +866,33 @@ def run_claim_footprints(runtime: PPRuntime) -> bool:
     returned = _finish_phone_subpage(runtime)
     if claimed_daily > 0:
         runtime.log(
-            f"【领取足迹手册】完成：共领取 {claimed_perm + claimed_daily} 项奖励"
-            f"（常驻 {claimed_perm} 项，每日绕圈 {claimed_daily} 次）。"
+            f"[Claim Loomi Footprints] Done: claimed {claimed_perm + claimed_daily} rewards"
+            f" (Permanent {claimed_perm}, Daily laps {claimed_daily})."
         )
     else:
-        runtime.log(f"【领取足迹手册】完成：共领取 {claimed_perm} 项足迹奖励。")
+        runtime.log(f"[Claim Loomi Footprints] Done: claimed {claimed_perm} Footprint rewards.")
     return returned
 
 
 def run_claim_encyclopedia(runtime: PPRuntime) -> bool:
     """打开万象收藏并按橙色角标依次领取各分类、子标签与收藏值里程碑奖励。"""
     badge_tpl = _load_bgr("ui", "gift_badge.png")
-    runtime.log("开始执行【领取万象收藏】……")
+    runtime.log("Starting Claim Encyclopedia...")
     frame = _safe_capture(runtime)
     if frame is None:
-        runtime.log("未获取到游戏画面，跳过领取万象收藏。")
+        runtime.log("No game frame captured; skipping Claim Encyclopedia.")
         return False
 
     claimed = 0
     in_main = is_encyclopedia_main_header(runtime, frame)
-    in_value_page = not in_main and runtime.find_text("万象收藏值", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None
+    in_value_page = not in_main and is_encyclopedia_value_header(runtime, frame)
     in_category = (
         not in_main
         and not in_value_page
         and runtime.find_text(ENCYCLOPEDIA_CATEGORY_KEYWORDS, roi=(70, 15, 220, 75), frame=frame) is not None
         and (
             is_encyclopedia_bar_expanded(frame)
-            or runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
+            or runtime.find_text(ENCYCLOPEDIA_PROGRESS_KEYWORDS, roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
         )
     )
 
@@ -742,14 +905,14 @@ def run_claim_encyclopedia(runtime: PPRuntime) -> bool:
 
     if not in_main:
         if not _ensure_phone_open(runtime):
-            runtime.log("未能打开手机界面，跳过领取万象收藏。")
+            runtime.log("Could not open the phone UI; skipping Claim Encyclopedia.")
             return False
-        if runtime.click_text("万象收藏", roi=PHONE_APPS_ROI, post_delay=1.0) is None:
-            runtime.log("未在手机界面识别到「万象收藏」，已安全返回。")
+        if runtime.click_text(ENCYCLOPEDIA_HEADER_KEYWORDS, roi=PHONE_APPS_ROI, post_delay=1.0) is None:
+            runtime.log("Encyclopedia not found in the phone UI; returned safely.")
             _finish_phone_subpage(runtime)
             return False
-        if runtime.wait_for_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, timeout=4.5) is None:
-            runtime.log("未能进入万象收藏界面，已安全返回。")
+        if runtime.wait_for_text(ENCYCLOPEDIA_HEADER_KEYWORDS, roi=ENCYCLOPEDIA_HEADER_ROI, timeout=4.5) is None:
+            runtime.log("Could not enter the Encyclopedia; returned safely.")
             _finish_phone_subpage(runtime)
             return False
 
@@ -783,52 +946,52 @@ def run_claim_encyclopedia(runtime: PPRuntime) -> bool:
             claimed += claim_encyclopedia_category_page(runtime, badge_tpl, return_to_main=True)
 
     returned = _finish_phone_subpage(runtime)
-    runtime.log(f"【领取万象收藏】完成：共领取 {claimed} 项收藏奖励。")
+    runtime.log(f"[Claim Encyclopedia] Done: claimed {claimed} collection rewards.")
     return returned
 
 
 def run_claim_bazaar_daily(runtime: PPRuntime) -> bool:
     """领取星空街市「街市导览 → 每日交游」已完成奖励（在本星时自动寻路传送）。"""
-    runtime.log("开始执行【星空街市 · 每日交游领奖】……")
+    runtime.log("Starting Galactic Bazaar · Daily Social...")
     frame = _safe_capture(runtime)
     if frame is None:
-        runtime.log("未获取到游戏画面，跳过星空街市每日交游领奖。")
+        runtime.log("No game frame captured; skipping Galactic Bazaar Daily Social.")
         return False
 
-    in_guide = runtime.find_text(("街市导览", "每日交游"), roi=(20, 15, 420, 260), frame=frame) is not None
+    in_guide = runtime.find_text(BAZAAR_GUIDE_KEYWORDS, roi=(20, 15, 420, 260), frame=frame) is not None
     if not in_guide:
         if _is_phone_open(runtime, frame):
             _return_to_main_hud(runtime)
             frame = _safe_capture(runtime)
             if frame is None:
                 return False
-        hud_hit = runtime.find_text("街市导览", roi=(1060, 0, 180, 100), frame=frame)
+        hud_hit = runtime.find_text(("街市导览", "Bazaar Guide"), roi=(1060, 0, 180, 100), frame=frame)
         if hud_hit is None:
             from src.navigation.beacon_nav import travel_to_bazaar
 
             if travel_to_bazaar(runtime):
                 frame = _safe_capture(runtime)
                 if frame is not None:
-                    hud_hit = runtime.find_text("街市导览", roi=(1060, 0, 180, 100), frame=frame)
+                    hud_hit = runtime.find_text(("街市导览", "Bazaar Guide"), roi=(1060, 0, 180, 100), frame=frame)
         if hud_hit is not None:
             if runtime._use_background_input():
                 runtime.press_key("f5", post_delay=0.35, allow_brief_focus=False)
-                if runtime.find_text(("街市导览", "每日交游"), roi=(20, 15, 420, 260)) is None:
+                if runtime.find_text(BAZAAR_GUIDE_KEYWORDS, roi=(20, 15, 420, 260)) is None:
                     runtime.press_key("f5", post_delay=0.85, allow_brief_focus=True)
             else:
                 runtime.press_key("f5", post_delay=0.9)
-            if runtime.wait_for_text(("街市导览", "每日交游"), roi=(20, 15, 420, 260), timeout=3.5) is not None:
+            if runtime.wait_for_text(BAZAAR_GUIDE_KEYWORDS, roi=(20, 15, 420, 260), timeout=3.5) is not None:
                 frame = _safe_capture(runtime)
                 in_guide = frame is not None
     if not in_guide or frame is None:
-        runtime.log("未能进入星空街市或打开「街市导览」界面，已安全返回。")
+        runtime.log("Could not enter the Galactic Bazaar or open Bazaar Guide; returned safely.")
         return False
 
-    if runtime.find_text("每日交游", roi=(170, 130, 260, 100), frame=frame) is None:
+    if runtime.find_text(("每日交游", "Daily Mingle"), roi=(170, 130, 260, 100), frame=frame) is None:
         runtime.click(BAZAAR_TAB_DAILY[0], BAZAAR_TAB_DAILY[1], post_delay=0.6)
         frame = _safe_capture(runtime)
 
-    cap_hit = runtime.find_text("上限", roi=BAZAAR_CAP_ROI, frame=frame) if frame is not None else None
+    cap_hit = runtime.find_text(BAZAAR_CAP_KEYWORDS, roi=BAZAAR_CAP_ROI, frame=frame) if frame is not None else None
     cap_before = cap_hit.text if cap_hit else ""
 
     claimed = 0
@@ -838,15 +1001,15 @@ def run_claim_bazaar_daily(runtime: PPRuntime) -> bool:
         frame = _safe_capture(runtime)
         if frame is None:
             break
-        hit = runtime.find_text("领取", roi=BAZAAR_CARDS_ROI, frame=frame, exact=True)
+        hit = runtime.find_text(CLAIM_BUTTON_KEYWORDS, roi=BAZAAR_CARDS_ROI, frame=frame, exact=True)
         if hit is None:
             break
         runtime.click_box(hit.box, post_delay=0.8)
-        dismiss_reward_popup(runtime, ("街市导览", "每日交游"), (20, 15, 420, 260))
+        dismiss_reward_popup(runtime, BAZAAR_GUIDE_KEYWORDS, (20, 15, 420, 260))
         claimed += 1
 
     after_frame = _safe_capture(runtime)
-    cap_after_hit = runtime.find_text("上限", roi=BAZAAR_CAP_ROI, frame=after_frame) if after_frame is not None else None
+    cap_after_hit = runtime.find_text(BAZAAR_CAP_KEYWORDS, roi=BAZAAR_CAP_ROI, frame=after_frame) if after_frame is not None else None
     cap_info = cap_after_hit.text if cap_after_hit else cap_before
 
     close_tpl = _load_bgr("ui", "close_x.png")
@@ -856,11 +1019,11 @@ def run_claim_bazaar_daily(runtime: PPRuntime) -> bool:
     else:
         runtime.press_key("phone", post_delay=0.6)
 
-    extra = f"（{cap_info}）" if cap_info else ""
+    extra = f" ({cap_info})" if cap_info else ""
     if not _return_to_main_hud(runtime):
-        runtime.log("街市奖励已领取，但未能确认返回大世界。")
+        runtime.log("Bazaar rewards claimed, but return to the overworld could not be confirmed.")
         return False
-    runtime.log(f"【星空街市 · 每日交游领奖】完成：共领取 {claimed} 项奖励{extra}。")
+    runtime.log(f"[Galactic Bazaar · Daily Social] Done: claimed {claimed} rewards{extra}.")
     return True
 
 
@@ -893,43 +1056,43 @@ def run_redeem_codes(
     skipped_total = len(skipped_codes)
     if not codes:
         if skipped_total > 0:
-            runtime.log(f"【兑换码兑换】共 {skipped_total} 个兑换码均已记录兑换过，无需重复兑换。")
+            runtime.log(f"[Redeem Gift Codes] All {skipped_total} gift codes are already recorded as redeemed; no need to submit again.")
         else:
-            runtime.log("未填写兑换码且未启用内置兑换码，已跳过。")
+            runtime.log("No custom gift codes entered and built-in gift codes are disabled; skipped.")
         return True
 
     frame = _safe_capture(runtime)
     if frame is None:
-        runtime.log("未获取到游戏画面，跳过兑换码兑换。")
+        runtime.log("No game frame captured; skipping Redeem Gift Codes.")
         return False
 
     gear_tpl = _load_bgr("ui", "phone_settings.png")
     acct_tpl = _load_bgr("ui", "settings_account.png")
-    skip_note = f"（已跳过 {skipped_total} 个已记录兑换码）" if skipped_total else ""
-    runtime.log(f"开始执行【兑换码兑换】（待提交 {len(codes)} 个{skip_note}）……")
+    skip_note = f" (skipped {skipped_total} recorded gift codes)" if skipped_total else ""
+    runtime.log(f"Starting Redeem Gift Codes ({len(codes)} to submit{skip_note})...")
 
-    in_modal = runtime.find_text(("请输入兑换码", "输入兑换码"), roi=REDEEM_MODAL_TITLE_ROI, frame=frame) is not None
-    in_account = in_modal or runtime.find_text("前往兑换", roi=REDEEM_GO_ROI, frame=frame) is not None
+    in_modal = runtime.find_text(REDEEM_MODAL_TITLE_KEYWORDS, roi=REDEEM_MODAL_TITLE_ROI, frame=frame) is not None
+    in_account = in_modal or runtime.find_text(REDEEM_GO_KEYWORDS, roi=REDEEM_GO_ROI, frame=frame) is not None
     if not in_account:
-        in_settings = runtime.find_text("设置", roi=SETTINGS_HEADER_ROI, frame=frame) is not None
+        in_settings = runtime.find_text(SETTINGS_HEADER_KEYWORDS, roi=SETTINGS_HEADER_ROI, frame=frame) is not None
         if not in_settings:
             if not _ensure_phone_open(runtime):
-                runtime.log("未能打开手机界面，跳过兑换码兑换。")
+                runtime.log("Could not open the phone UI; skipping Redeem Gift Codes.")
                 return False
             frame = _safe_capture(runtime)
             gear_pt = _match_template_center(frame, gear_tpl, PHONE_DOCK_ROI, threshold=0.74) or PHONE_SETTINGS_FALLBACK
             runtime.click(gear_pt[0], gear_pt[1], post_delay=0.9)
-            if runtime.wait_for_text("设置", roi=SETTINGS_HEADER_ROI, timeout=4.0) is None:
-                runtime.log("未能进入设置界面，已安全返回。")
+            if runtime.wait_for_text(SETTINGS_HEADER_KEYWORDS, roi=SETTINGS_HEADER_ROI, timeout=4.0) is None:
+                runtime.log("Could not enter Settings; returned safely.")
                 _finish_phone_subpage(runtime)
                 return False
 
         frame = _safe_capture(runtime)
-        if runtime.find_text("前往兑换", roi=REDEEM_GO_ROI, frame=frame) is None:
+        if runtime.find_text(REDEEM_GO_KEYWORDS, roi=REDEEM_GO_ROI, frame=frame) is None:
             acct_pt = _match_template_center(frame, acct_tpl, SETTINGS_TOP_PILL_ROI, threshold=0.72) or SETTINGS_ACCOUNT_FALLBACK
             runtime.click(acct_pt[0], acct_pt[1], post_delay=0.75)
-            if runtime.wait_for_text("前往兑换", roi=REDEEM_GO_ROI, timeout=3.5) is None:
-                runtime.log("未在设置→账号页找到「前往兑换」，已安全返回。")
+            if runtime.wait_for_text(REDEEM_GO_KEYWORDS, roi=REDEEM_GO_ROI, timeout=3.5) is None:
+                runtime.log("Redeem not found in Settings -> Account; returned safely.")
                 _finish_phone_subpage(runtime)
                 return False
 
@@ -950,7 +1113,7 @@ def run_redeem_codes(
             if borrowed_clip_prior != borrowed_clip_code and _get_clipboard_text() == borrowed_clip_code:
                 _set_clipboard_text(borrowed_clip_prior)
         except OSError as exc:
-            runtime.log(f"归还剪贴板失败: {exc}", detail=True)
+            runtime.log(f"Failed to restore clipboard: {exc}", detail=True)
         finally:
             borrowed_clip_prior = None
             borrowed_clip_code = None
@@ -961,13 +1124,13 @@ def run_redeem_codes(
                 return False
             if not modal_open:
                 frame = _safe_capture(runtime)
-                if frame is not None and runtime.find_text(("请输入兑换码", "输入兑换码"), roi=REDEEM_MODAL_TITLE_ROI, frame=frame) is not None:
+                if frame is not None and runtime.find_text(REDEEM_MODAL_TITLE_KEYWORDS, roi=REDEEM_MODAL_TITLE_ROI, frame=frame) is not None:
                     modal_open = True
                 else:
-                    if runtime.click_text("前往兑换", roi=REDEEM_GO_ROI, post_delay=0.65) is None:
+                    if runtime.click_text(REDEEM_GO_KEYWORDS, roi=REDEEM_GO_ROI, post_delay=0.65) is None:
                         runtime.click(REDEEM_GO_FALLBACK[0], REDEEM_GO_FALLBACK[1], post_delay=0.65)
-                    if runtime.wait_for_text(("请输入兑换码", "输入兑换码"), roi=REDEEM_MODAL_TITLE_ROI, timeout=3.5) is None:
-                        runtime.log(f"第 {idx} 个兑换码（{code}）未弹出输入框，跳过。")
+                    if runtime.wait_for_text(REDEEM_MODAL_TITLE_KEYWORDS, roi=REDEEM_MODAL_TITLE_ROI, timeout=3.5) is None:
+                        runtime.log(f"Gift code #{idx} ({code}) did not show an input field; skipping.")
                         continue
                     modal_open = True
             else:
@@ -989,7 +1152,7 @@ def run_redeem_codes(
 
             _wait_redeem_submit_ready(runtime, timeout=7.5)
 
-            if runtime.click_text("兑换", roi=REDEEM_SUBMIT_ROI, post_delay=0.6, exact=True) is None:
+            if runtime.click_text(("兑换", "Redeem"), roi=REDEEM_SUBMIT_ROI, post_delay=0.6, exact=True) is None:
                 runtime.click(REDEEM_SUBMIT_FALLBACK[0], REDEEM_SUBMIT_FALLBACK[1], post_delay=0.6)
 
             outcome_deadline = task_time.monotonic() + 4.5
@@ -998,15 +1161,16 @@ def run_redeem_codes(
                 res_frame = _safe_capture(runtime)
                 if res_frame is None:
                     break
-                if runtime.find_text(("兑换提示", "确认"), roi=(420, 180, 440, 340), frame=res_frame) is not None:
+                if runtime.find_text(REDEEM_RESULT_TITLE_KEYWORDS, roi=(420, 180, 440, 340), frame=res_frame) is not None:
                     body_hits = runtime.ocr(roi=REDEEM_RESULT_TEXT_ROI, frame=res_frame)
                     msg_text = " ".join(h.text.strip() for h in body_hits if h.text.strip())
-                    if "成功" in msg_text:
+                    low_msg = msg_text.casefold()
+                    if any(kw.casefold() in low_msg for kw in REDEEM_SUCCESS_HINTS):
                         succeeded += 1
                     if is_terminal_redeem_message(msg_text):
                         mark_redeem_code_done(code)
-                    runtime.log(f"兑换码 {code}：{msg_text or '已提交'}", detail=True)
-                    if runtime.click_text("确认", roi=REDEEM_CONFIRM_ROI, post_delay=0.65, exact=True) is None:
+                    runtime.log(f"Gift code {code}: {msg_text or 'Submitted'}", detail=True)
+                    if runtime.click_text(CONFIRM_KEYWORDS, roi=REDEEM_CONFIRM_ROI, post_delay=0.65, exact=True) is None:
                         runtime.click(REDEEM_CONFIRM_FALLBACK[0], REDEEM_CONFIRM_FALLBACK[1], post_delay=0.65)
                     modal_open = False
                     resolved = True
@@ -1017,14 +1181,14 @@ def run_redeem_codes(
                     msg_text = " ".join(h.text.strip() for h in err_hits if h.text.strip())
                     if is_terminal_redeem_message(msg_text):
                         mark_redeem_code_done(code)
-                    runtime.log(f"兑换码 {code}：{msg_text or '内联提示失败'}", detail=True)
+                    runtime.log(f"Gift code {code}: {msg_text or 'inline prompt failed'}", detail=True)
                     resolved = True
                     break
 
                 runtime.sleep(0.35)
 
             if not resolved:
-                runtime.log(f"兑换码 {code} 未检测到结果提示，继续下一个。", detail=True)
+                runtime.log(f"Gift code {code}: no result prompt detected; continuing to next.", detail=True)
     finally:
         _restore_borrowed_clipboard()
 
@@ -1032,7 +1196,7 @@ def run_redeem_codes(
         runtime.click(REDEEM_MODAL_CLOSE_PT[0], REDEEM_MODAL_CLOSE_PT[1], post_delay=0.5)
 
     returned = _finish_phone_subpage(runtime)
-    runtime.log(f"【兑换码兑换】完成：共提交 {len(codes)} 个，成功 {succeeded} 个（奖励请前往飞件箱领取）。")
+    runtime.log(f"[Redeem Gift Codes] Done: submitted {len(codes)}, succeeded {succeeded} (claim rewards in Mailbox).")
     return returned
 
 
@@ -1044,33 +1208,33 @@ class ClaimMailTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "领取飞件箱"
-        self.description = "打开手机飞件箱，自动领取「日常飞件」与「系统飞件」全部附件，支持后台运行"
+        self.name = "Claim Mailbox"
+        self.description = "Opens Mailbox from the phone and automatically claims all Daily Mail and System Mail attachments; supports background mode"
         self.group_name = GROUP_DAILY
         self.group_icon = FluentIcon.CALENDAR
         self.icon = FluentIcon.MAIL
         self.default_config.update(
             {
-                "领完后删除已读飞件": "保留已读飞件（推荐）",
+                "Delete Read Mail After Claiming": "Keep read mail (Recommended)",
             }
         )
         self.config_description.update(
             {
-                "领完后删除已读飞件": "选择领完附件后是否清理已读飞件",
+                "Delete Read Mail After Claiming": "Choose whether to delete read mail after claiming attachments",
             }
         )
-        self.config_type["领完后删除已读飞件"] = {
+        self.config_type["Delete Read Mail After Claiming"] = {
             "type": "drop_down",
-            "options": ["保留已读飞件（推荐）", "领完后删除已读"],
+            "options": ["Keep read mail (Recommended)", "Delete read mail after claiming"],
         }
 
     def run(self) -> bool:
-        delete_read = self.config.get("领完后删除已读飞件") == "领完后删除已读"
+        delete_read = self.config.get("Delete Read Mail After Claiming") == "Delete read mail after claiming"
         with bind_task_clock(self):
             runtime = PPRuntime(self, allow_background=True)
             try:
                 ok = run_claim_mail(runtime, delete_read=delete_read)
-                self.info_set("状态", "已完成" if ok else "已跳过")
+                self.info_set("Status", "Completed" if ok else "Skipped")
                 return ok
             finally:
                 runtime.release()
@@ -1081,8 +1245,8 @@ class ClaimEventsTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "活动中心签到与领奖"
-        self.description = "打开活动中心，自动完成「树下七日七盏茶」每日签到及红点活动安全领奖"
+        self.name = "Event Center Check-In & Rewards"
+        self.description = "Opens Event Center, completes the 7-Day Tea check-in, and safely claims red-dot event rewards"
         self.group_name = GROUP_DAILY
         self.group_icon = FluentIcon.CALENDAR
         self.icon = FluentIcon.FLAG
@@ -1092,7 +1256,7 @@ class ClaimEventsTask(BasePPTask):
             runtime = PPRuntime(self, allow_background=True)
             try:
                 ok = run_claim_events(runtime)
-                self.info_set("状态", "已完成" if ok else "已跳过")
+                self.info_set("Status", "Completed" if ok else "Skipped")
                 return ok
             finally:
                 runtime.release()
@@ -1103,8 +1267,8 @@ class ClaimFootprintsTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "领取足迹手册"
-        self.description = "自动领取「足迹手册」常驻里程碑与每日星球绕圈奖励"
+        self.name = "Claim Loomi Footprints"
+        self.description = "Automatically claims Permanent milestones and Daily planet-lap rewards in Loomi Footprints"
         self.group_name = GROUP_DAILY
         self.group_icon = FluentIcon.CALENDAR
         self.icon = FluentIcon.CHECKBOX
@@ -1114,7 +1278,7 @@ class ClaimFootprintsTask(BasePPTask):
             runtime = PPRuntime(self, allow_background=True)
             try:
                 ok = run_claim_footprints(runtime)
-                self.info_set("状态", "已完成" if ok else "已跳过")
+                self.info_set("Status", "Completed" if ok else "Skipped")
                 return ok
             finally:
                 runtime.release()
@@ -1125,8 +1289,8 @@ class ClaimEncyclopediaTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "领取万象收藏"
-        self.description = "自动巡检「万象收藏」所有红点分类、子标签与收藏值里程碑奖励"
+        self.name = "Claim Encyclopedia"
+        self.description = "Automatically scans all red-dot categories, sub-tabs, and collection-value milestone rewards in the Encyclopedia"
         self.group_name = GROUP_DAILY
         self.group_icon = FluentIcon.CALENDAR
         self.icon = FluentIcon.BOOK_SHELF
@@ -1136,7 +1300,7 @@ class ClaimEncyclopediaTask(BasePPTask):
             runtime = PPRuntime(self, allow_background=True)
             try:
                 ok = run_claim_encyclopedia(runtime)
-                self.info_set("状态", "已完成" if ok else "已跳过")
+                self.info_set("Status", "Completed" if ok else "Skipped")
                 return ok
             finally:
                 runtime.release()
@@ -1147,8 +1311,8 @@ class ClaimBazaarDailyTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "星空街市 · 每日交游领奖"
-        self.description = "进入「街市导览 → 每日交游」领取已完成的街乐果冻（在本星时自动找艾莎莎尼传送）"
+        self.name = "Galactic Bazaar · Daily Social"
+        self.description = "Opens Bazaar Guide -> Daily Social and claims completed Bazaar Jelly rewards (travels to the Galactic Bazaar via Elsasani from the home planet)"
         self.group_name = GROUP_DAILY
         self.group_icon = FluentIcon.CALENDAR
         self.icon = FluentIcon.PEOPLE
@@ -1158,7 +1322,7 @@ class ClaimBazaarDailyTask(BasePPTask):
             runtime = PPRuntime(self, allow_background=True)
             try:
                 ok = run_claim_bazaar_daily(runtime)
-                self.info_set("状态", "已完成" if ok else "已跳过")
+                self.info_set("Status", "Completed" if ok else "Skipped")
                 return ok
             finally:
                 runtime.release()
@@ -1169,33 +1333,33 @@ class RedeemCodesTask(BasePPTask):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.name = "兑换码兑换"
-        self.description = "打开设置→账号→前往兑换，自动提交公测内置码与自定义码并本地去重记录"
+        self.name = "Redeem Gift Codes"
+        self.description = "Opens Settings -> Account -> Redeem and automatically submits built-in launch codes and custom codes with local deduplication"
         self.group_name = GROUP_DAILY
         self.group_icon = FluentIcon.CALENDAR
         self.icon = FluentIcon.TAG
         self.default_config.update(
             {
-                "使用内置公测兑换码": True,
-                "自定义补充兑换码": "",
+                "Use Built-in Launch Gift Codes": True,
+                "Custom Gift Codes": "",
             }
         )
         self.config_description.update(
             {
-                "使用内置公测兑换码": "自动尝试内置公测兑换码列表（已兑换/失效码将记录到本地并跳过）",
-                "自定义补充兑换码": "支持多个兑换码，用换行、空格或逗号分隔",
+                "Use Built-in Launch Gift Codes": "Automatically tries the built-in launch gift codes (redeemed/invalid codes are recorded locally and skipped)",
+                "Custom Gift Codes": "Supports multiple gift codes separated by newlines, spaces, or commas",
             }
         )
-        self.config_type["自定义补充兑换码"] = {"type": "text_edit"}
+        self.config_type["Custom Gift Codes"] = {"type": "text_edit"}
 
     def run(self) -> bool:
-        use_builtin = bool(self.config.get("使用内置公测兑换码", True))
-        custom_raw = str(self.config.get("自定义补充兑换码") or "")
+        use_builtin = bool(self.config.get("Use Built-in Launch Gift Codes", True))
+        custom_raw = str(self.config.get("Custom Gift Codes") or "")
         with bind_task_clock(self):
             runtime = PPRuntime(self, allow_background=True)
             try:
                 ok = run_redeem_codes(runtime, use_builtin=use_builtin, custom_codes_raw=custom_raw)
-                self.info_set("状态", "已完成" if ok else "已跳过")
+                self.info_set("Status", "Completed" if ok else "Skipped")
                 return ok
             finally:
                 runtime.release()

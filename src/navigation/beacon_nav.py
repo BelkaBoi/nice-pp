@@ -49,10 +49,77 @@ BAZAAR_HUD_ROI = (1040, 0, 220, 105)
 
 _NPC_TEMPLATES: dict[str, tuple[str, ...]] = {
     "艾莎莎尼": ("nav", "npc_aisashani.png"),
+    "Elsasani": ("nav", "npc_aisashani.png"),
 }
+_NPC_KEY_ALIASES: dict[str, str] = {
+    "艾莎莎尼": "艾莎莎尼",
+    "elsasani": "艾莎莎尼",
+    "esassani": "艾莎莎尼",
+    "elsa": "艾莎莎尼",
+}
+_NPC_TARGET_ALIASES: dict[str, tuple[str, ...]] = {
+    "艾莎莎尼": ("艾莎莎尼", "Elsasani", "Esassani", "Elsa"),
+    "elsasani": ("Elsasani", "艾莎莎尼", "Esassani", "Elsa"),
+    "esassani": ("Esassani", "Elsasani", "艾莎莎尼", "Elsa"),
+}
+_MAP_CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "友邻": ("友邻", "Neighbors", "Neighbor"),
+    "neighbors": ("Neighbors", "Neighbor", "友邻"),
+    "neighbor": ("Neighbor", "Neighbors", "友邻"),
+    "设施": ("设施", "Facilities", "Facility"),
+    "facilities": ("Facilities", "Facility", "设施"),
+    "facility": ("Facility", "Facilities", "设施"),
+    "房屋": ("房屋", "Houses", "House", "Homes", "Home"),
+    "houses": ("Houses", "House", "Homes", "Home", "房屋"),
+    "house": ("House", "Houses", "Homes", "Home", "房屋"),
+}
+_TRACKING_BANNER_KEYWORDS = ("正在寻找", "Tracking", "Finding", "Searching", "Seeking", "Looking for")
+_TRACK_CANCEL_KEYWORDS = (
+    "取消寻找",
+    "取消追踪",
+    "取消",
+    "Cancel Tracking",
+    "Stop Tracking",
+    "Cancel Find",
+    "Stop",
+    "Cancel",
+)
+_TRACK_START_KEYWORDS = (
+    "寻找友邻",
+    "寻找设施",
+    "寻找房屋",
+    "寻找",
+    "追踪",
+    "Find Neighbor",
+    "Find Neighbors",
+    "Find Facility",
+    "Find House",
+    "Find",
+    "Track",
+    "Tracking",
+    "Locate",
+)
 
-_TRACK_CANCEL_KEYWORDS = ("取消寻找", "取消追踪", "取消")
-_TRACK_START_KEYWORDS = ("寻找友邻", "寻找设施", "寻找房屋", "寻找", "追踪")
+
+def _category_keywords(category: str) -> tuple[str, ...]:
+    if not category:
+        return ()
+    return _MAP_CATEGORY_KEYWORDS.get(category, _MAP_CATEGORY_KEYWORDS.get(category.casefold(), (category,)))
+
+
+def _target_keywords(name: str) -> tuple[str, ...]:
+    if not name:
+        return ()
+    aliases = _NPC_TARGET_ALIASES.get(name.casefold(), (name,))
+    keywords: list[str] = []
+    for alias in aliases:
+        if alias and alias not in keywords:
+            keywords.append(alias)
+        if len(alias) >= 3 and any("\u4e00" <= ch <= "\u9fff" for ch in alias):
+            for part in (alias[:2], alias[-2:]):
+                if part and part not in keywords:
+                    keywords.append(part)
+    return tuple(keywords)
 
 
 def _load_bgr(*parts: str) -> np.ndarray | None:
@@ -109,15 +176,23 @@ def _match_template(
 
 
 def is_in_bazaar(runtime: Any, frame: np.ndarray | None = None) -> bool:
-    """右上角出现 `街市导览` 时判定当前位于星空街市。"""
+    """右上角出现 `街市导览` / `Bazaar Guide` 时判定当前位于星空街市。"""
     img = runtime.capture() if frame is None else frame
-    return runtime.find_text("街市导览", roi=BAZAAR_HUD_ROI, frame=img) is not None
+    return runtime.find_text(("街市导览", "Bazaar Guide"), roi=BAZAAR_HUD_ROI, frame=img) is not None
 
 
 def _is_map_open(runtime: Any, frame: np.ndarray) -> bool:
-    if runtime.find_text(("区域负荷显示", "区域负荷"), roi=MAP_HEADER_ROI, frame=frame) is not None:
+    if runtime.find_text(
+        ("区域负荷显示", "区域负荷", "Area Load", "Area Load Display", "Region Load", "Region Load Display"),
+        roi=MAP_HEADER_ROI,
+        frame=frame,
+    ) is not None:
         return True
-    return runtime.find_text(("友邻", "设施", "房屋"), roi=MAP_TABS_ROI, frame=frame) is not None
+    return runtime.find_text(
+        ("友邻", "设施", "房屋", "Neighbors", "Neighbor", "Facilities", "Facility", "Houses", "House", "Homes"),
+        roi=MAP_TABS_ROI,
+        frame=frame,
+    ) is not None
 
 
 def _slot_has_portrait(frame: np.ndarray, cx: int, cy: int = MAP_PORTRAIT_Y) -> bool:
@@ -141,7 +216,7 @@ def open_map(runtime: Any) -> bool:
             runtime.press_key("map", post_delay=0.9, allow_brief_focus=True)
         else:
             runtime.press_key("phone", post_delay=0.8, allow_brief_focus=True)
-            if runtime.click_text("地图", roi=(90, 140, 410, 440), post_delay=0.9) is None:
+            if runtime.click_text(("地图", "Map"), roi=(90, 140, 410, 440), post_delay=0.9) is None:
                 runtime.press_key("map", post_delay=0.9, allow_brief_focus=True)
     return _is_map_open(runtime, runtime.capture())
 
@@ -150,13 +225,9 @@ def _is_already_tracking_on_hud(runtime: Any, frame: np.ndarray, target_name: st
     if _is_map_open(runtime, frame) or not target_name:
         return False
     banner_roi = (15, 130, 280, 130)
-    if runtime.find_text("正在寻找", roi=banner_roi, frame=frame) is None:
+    if runtime.find_text(_TRACKING_BANNER_KEYWORDS, roi=banner_roi, frame=frame) is None:
         return False
-    keywords: list[str] = [target_name]
-    if len(target_name) >= 3:
-        keywords.append(target_name[:2])
-        keywords.append(target_name[-2:])
-    return runtime.find_text(tuple(keywords), roi=banner_roi, frame=frame) is not None
+    return runtime.find_text(_target_keywords(target_name), roi=banner_roi, frame=frame) is not None
 
 
 def _close_map_safe(runtime: Any, *, max_attempts: int = 3) -> bool:
@@ -200,17 +271,18 @@ def _hit_xy(hit: object) -> tuple[int, int] | None:
 def _select_map_target(runtime: Any, target_name: str, *, category: str = "友邻") -> bool:
     frame = runtime.capture()
     if category and callable(getattr(runtime, "click_text", None)):
-        runtime.click_text(category, roi=MAP_TABS_ROI, post_delay=0.45, frame=frame)
+        runtime.click_text(_category_keywords(category), roi=MAP_TABS_ROI, post_delay=0.45, frame=frame)
         frame = runtime.capture()
 
-    tpl_parts = _NPC_TEMPLATES.get(target_name)
+    tpl_key = _NPC_KEY_ALIASES.get(target_name.casefold(), target_name)
+    tpl_parts = _NPC_TEMPLATES.get(tpl_key) or _NPC_TEMPLATES.get(target_name)
     if tpl_parts:
         tpl = _load_bgr(*tpl_parts)
         hit = _match_template(frame, tpl, MAP_PORTRAITS_ROI, threshold=0.80)
         if hit is not None:
             runtime.click(hit[0], hit[1], post_delay=0.6)
             check = runtime.capture()
-            if runtime.find_text(target_name, roi=MAP_SELECTED_NAME_ROI, frame=check) is not None:
+            if runtime.find_text(_target_keywords(target_name), roi=MAP_SELECTED_NAME_ROI, frame=check) is not None:
                 return True
 
     frame = runtime.capture()
@@ -221,7 +293,7 @@ def _select_map_target(runtime: Any, target_name: str, *, category: str = "友�
             continue
         runtime.click(sx, MAP_PORTRAIT_Y, post_delay=0.45)
         check = runtime.capture()
-        if runtime.find_text(target_name, roi=MAP_SELECTED_NAME_ROI, frame=check) is not None:
+        if runtime.find_text(_target_keywords(target_name), roi=MAP_SELECTED_NAME_ROI, frame=check) is not None:
             return True
     return False
 
@@ -256,18 +328,18 @@ def start_map_tracking(
             if cur is not None and _is_already_tracking_on_hud(runtime, cur, target_name):
                 return True
             if not open_map(runtime):
-                runtime.log("未能打开地图界面，无法启动自动寻路。")
+                runtime.log("Could not open the map; auto-navigation cannot start.")
                 return False
     else:
         initial = runtime.capture()
         if _is_already_tracking_on_hud(runtime, initial, target_name):
             return True
         if not open_map(runtime):
-            runtime.log("未能打开地图界面，无法启动自动寻路。")
+            runtime.log("Could not open the map; auto-navigation cannot start.")
             return False
 
     if not _select_map_target(runtime, target_name, category=category):
-        runtime.log(f"未在地图「{category}」列表中找到「{target_name}」。")
+        runtime.log(f"Not found in map category '{category}': target '{target_name}'.")
         _close_map_safe(runtime)
         return False
 
@@ -289,14 +361,14 @@ def start_map_tracking(
             try:
                 cancel_map_tracking(runtime, target_name=target_name, category=category, map_already_open=True)
             except Exception:
-                logger.exception("地图关闭失败后的追踪回滚失败")
+                logger.exception("Tracking rollback failed after map close failure")
         raise
     if not closed:
         if not getattr(runtime, "stopped", False):
             try:
                 cancel_map_tracking(runtime, target_name=target_name, category=category, map_already_open=True)
             except Exception:
-                logger.exception("地图未关闭时的追踪回滚失败")
+                logger.exception("Tracking rollback failed while the map remained open")
         return False
     return True
 
@@ -328,7 +400,7 @@ def cancel_map_tracking(
         if not canceled:
             frame = runtime.capture()
             if category and callable(getattr(runtime, "click_text", None)):
-                runtime.click_text(category, roi=MAP_TABS_ROI, post_delay=0.45, frame=frame)
+                runtime.click_text(_category_keywords(category), roi=MAP_TABS_ROI, post_delay=0.45, frame=frame)
                 frame = runtime.capture()
             if frame is not None:
                 for sx in MAP_PORTRAIT_XS:
@@ -531,11 +603,7 @@ class BeaconNavigator:
         pill_roi = (862, max(0, fy - 24), 250, 48)
         if not target_name:
             return True
-        keywords: list[str] = [target_name]
-        if len(target_name) >= 3:
-            keywords.append(target_name[:2])
-            keywords.append(target_name[-2:])
-        return self.runtime.find_text(tuple(keywords), roi=pill_roi, frame=frame) is not None
+        return self.runtime.find_text(_target_keywords(target_name), roi=pill_roi, frame=frame) is not None
 
     def _tap_key(self, adapter: Any, key_name: str, hold_s: float = 0.05) -> None:
         if self.runtime.stopped:
@@ -639,7 +707,7 @@ class BeaconNavigator:
         arrival_check_fn: Callable[[np.ndarray], bool] | None = None,
     ) -> bool:
         if self._beacon_tpl is None:
-            self.runtime.log("缺少寻路信标模板（nav/beacon_bullseye.png），无法执行自动寻路。")
+            self.runtime.log("Missing navigation beacon template (nav/beacon_bullseye.png); auto-navigation cannot run.")
             return False
 
         adapter = self.runtime._foreground_input()
@@ -693,7 +761,7 @@ class BeaconNavigator:
                         walking_forward = False
                     lost_sweeps += 1
                     if lost_sweeps > 12:
-                        if self.runtime.find_text("正在寻找", roi=(15, 130, 260, 120), frame=frame) is None:
+                        if self.runtime.find_text(_TRACKING_BANNER_KEYWORDS, roi=(15, 130, 260, 120), frame=frame) is None:
                             return self.detect_target_interact(frame, target_name)
                         lost_sweeps = 0
                     sweep_dy = 0
@@ -871,16 +939,16 @@ def travel_to_bazaar(runtime: Any, *, timeout_s: float = 70.0) -> bool:
     """寻路找到艾莎莎尼并通过对话传送前往星空街市。"""
     frame = runtime.capture()
     if is_in_bazaar(runtime, frame):
-        runtime.log("当前已在星空街市，无需重复传送。")
+        runtime.log("Already in the Galactic Bazaar; no need to teleport again.")
         return True
 
-    runtime.log("开始自动寻路前往星空街市（地图追踪 → 艾莎莎尼 → 对话传送）……")
-    if not start_map_tracking(runtime, "艾莎莎尼", category="友邻"):
+    runtime.log("Starting auto-navigation to the Galactic Bazaar (map tracking -> Elsasani -> dialogue teleport)...")
+    if not start_map_tracking(runtime, "Elsasani", category="Neighbors"):
         return False
 
     nav = BeaconNavigator(runtime)
-    if not nav.navigate_to("艾莎莎尼", timeout_s=timeout_s):
-        runtime.log("自动寻路未能靠近艾莎莎尼，请检查是否被复杂地形阻挡。")
+    if not nav.navigate_to("Elsasani", timeout_s=timeout_s):
+        runtime.log("Auto-navigation could not get close to Elsasani; check whether complex terrain is blocking the way.")
         return False
 
     runtime.press_key("interact", post_delay=0.95)
@@ -890,17 +958,48 @@ def travel_to_bazaar(runtime: Any, *, timeout_s: float = 70.0) -> bool:
             return False
         frame = runtime.capture()
         if is_in_bazaar(runtime, frame):
-            runtime.log("已到达星空街市。")
+            runtime.log("Arrived at the Galactic Bazaar.")
             return True
 
-        opt = runtime.find_text(("去星空街市", "星空街市", "逛街"), roi=DIALOGUE_CHOICE_ROI, frame=frame)
+        opt = runtime.find_text(
+            (
+                "去星空街市",
+                "星空街市",
+                "逛街",
+                "Go to Galactic Bazaar",
+                "Go to the Galactic Bazaar",
+                "Galactic Bazaar",
+                "Visit Galactic Bazaar",
+                "Visit the Bazaar",
+                "Stroll Around",
+                "Let's go",
+            ),
+            roi=DIALOGUE_CHOICE_ROI,
+            frame=frame,
+        )
         if opt is not None:
             runtime.click_box(opt.box, post_delay=0.95)
             selected_bazaar = True
             continue
         if (
             not selected_bazaar
-            and runtime.find_text(("有其他的事", "没什么事", "再见"), roi=DIALOGUE_CHOICE_ROI, frame=frame) is not None
+            and runtime.find_text(
+                (
+                    "有其他的事",
+                    "没什么事",
+                    "再见",
+                    "Anything else",
+                    "Nothing",
+                    "See you",
+                    "Maybe later",
+                    "Not now",
+                    "That's all",
+                    "No thanks",
+                ),
+                roi=DIALOGUE_CHOICE_ROI,
+                frame=frame,
+            )
+            is not None
         ):
             runtime.click(980, 326, post_delay=0.95)
             selected_bazaar = True
@@ -911,19 +1010,19 @@ def travel_to_bazaar(runtime: Any, *, timeout_s: float = 70.0) -> bool:
             continue
 
         if selected_bazaar:
-            if runtime.wait_for_text("街市导览", roi=BAZAAR_HUD_ROI, timeout=22.0) is not None:
-                runtime.log("已成功传送到达星空街市。")
+            if runtime.wait_for_text(("街市导览", "Bazaar Guide"), roi=BAZAAR_HUD_ROI, timeout=22.0) is not None:
+                runtime.log("Successfully teleported to the Galactic Bazaar.")
                 return True
             break
 
-        if nav.detect_target_interact(frame, "艾莎莎尼"):
+        if nav.detect_target_interact(frame, "Elsasani"):
             runtime.press_key("interact", post_delay=0.9)
         else:
             runtime.sleep(0.5)
 
     arrived = is_in_bazaar(runtime, runtime.capture())
     if arrived:
-        runtime.log("已成功传送到达星空街市。")
+        runtime.log("Successfully teleported to the Galactic Bazaar.")
     else:
-        runtime.log("与艾莎莎尼对话后未检测到到达星空街市，请检查画面状态。")
+        runtime.log("Did not detect arrival at the Galactic Bazaar after talking to Elsasani; check the screen state.")
     return arrived

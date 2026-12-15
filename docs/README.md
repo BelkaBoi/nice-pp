@@ -1,12 +1,12 @@
 # 文档索引
 
-[返回项目首页](../README.md) · [English](../README_en.md)
+[返回项目首页](../README.md)
 
-首次使用请先阅读项目首页的[快速开始](../README.md#快速开始)。本目录的长期指南随实现维护；`records/` 保留历史验收，测试数量和实机结论均以记录日期和覆盖范围为限。
+首次使用请先阅读项目首页的[快速开始](../README.md#quick-start)。本目录的长期指南随实现维护；`records/` 保留历史验收，测试数量和实机结论均以记录日期和覆盖范围为限。
 
 | 阅读目的 | 文档 |
 | --- | --- |
-| 安装、运行、功能与常见问题 | [中文 README](../README.md) · [English README](../README_en.md) |
+| 安装、运行、功能与常见问题 | [English README](../README.md) |
 | 准备开发环境、提交修改 | [贡献指南](../CONTRIBUTING.md) · [项目规范](../AGENTS.md) |
 | 理解模块分层、入口和启动依赖 | [系统架构设计](architecture.md) |
 | 理解三种模式与焦点、输入边界 | [后台运行与 ChildSession](background-and-child-session.md) |

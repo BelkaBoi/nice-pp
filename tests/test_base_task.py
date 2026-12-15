@@ -27,7 +27,7 @@ def _make_bare_task(*, interaction=None, hwnd_window=None, in_child_session: boo
     task.sleep = MagicMock()
     task.send_key = MagicMock()
     task.next_frame = MagicMock(return_value="frame")
-    task.get_global_config = MagicMock(return_value={"手机": "esc", "交互": "f"})
+    task.get_global_config = MagicMock(return_value={"Phone": "esc", "Interact": "f"})
     return task
 
 
@@ -50,7 +50,7 @@ def test_press_routes_differently_for_child_session_and_desktop():
     # 桌面后台模式：走 PPInteraction 扩展参数（restore_focus / foreground）
     pp_inter = SimpleNamespace(foreground_keyboard=True, send_key=MagicMock(return_value=True))
     t_desktop = _make_bare_task(interaction=pp_inter)
-    t_desktop.press("手机", down_time=0.06, after_sleep=0.1, restore_focus=True, foreground=False)
+    t_desktop.press("Phone", down_time=0.06, after_sleep=0.1, restore_focus=True, foreground=False)
     pp_inter.send_key.assert_called_once_with("esc", down_time=0.06, foreground=False, restore_focus=True)
     t_desktop.sleep.assert_called_once_with(0.1)
     t_desktop.send_key.assert_not_called()
@@ -58,7 +58,7 @@ def test_press_routes_differently_for_child_session_and_desktop():
     # ChildSession 宿主模式：直接走 BaseTask.send_key，不触发宿主切焦恢复
     cs_window = SimpleNamespace(is_child_session=True)
     t_cs = _make_bare_task(interaction=_FakeChildSessionInteraction(), hwnd_window=cs_window)
-    t_cs.press("交互", down_time=0.05, after_sleep=0.2)
+    t_cs.press("Interact", down_time=0.05, after_sleep=0.2)
     t_cs.send_key.assert_called_once_with("f", down_time=0.05, after_sleep=0.2)
 
 
@@ -187,7 +187,7 @@ def test_disconnected_input_target_fails_without_waiting_for_focus():
 
     interaction = SimpleNamespace(input_ready=lambda: False, release_all=MagicMock())
     task = _make_bare_task(interaction=interaction, hwnd_window=SimpleNamespace(exists=False))
-    with pytest.raises(TaskDisabledException, match="游戏窗口已断开"):
+    with pytest.raises(TaskDisabledException, match="Game window disconnected"):
         task.wait_for_input_ready()
     interaction.release_all.assert_not_called()
 

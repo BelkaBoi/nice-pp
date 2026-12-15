@@ -18,7 +18,15 @@ from src.vision.paths import vision_path
 
 # 足迹手册（1280×720）校准 ROI
 FOOTPRINTS_HEADER_ROI = (30, 15, 260, 75)
-FOOTPRINTS_HEADER_KEYWORDS = ("足迹手册", "络米足迹", "常驻")
+FOOTPRINTS_HEADER_KEYWORDS = (
+    "足迹手册",
+    "络米足迹",
+    "常驻",
+    "Loomix Footprints",
+    "Footprints",
+    "Ongoing",
+    "Permanent",
+)
 FOOTPRINTS_TOP_TABS_ROI = (25, 10, 425, 68)
 FOOTPRINTS_DAILY_TAB_BADGE_ROI = (260, 0, 220, 68)
 FOOTPRINTS_DAILY_HINT_ROI = (20, 175, 920, 115)
@@ -68,10 +76,74 @@ ENCYCLOPEDIA_SCROLL_POST_DELAY = 0.25
 ENCYCLOPEDIA_MAX_SCROLL_STEPS = 16
 ENCYCLOPEDIA_RETURN_PT = (1222, 40)
 ENCYCLOPEDIA_CATEGORY_HEADER_ROI = (70, 15, 220, 75)
-ENCYCLOPEDIA_CATEGORY_KEYWORDS = ("生物", "植物", "杂物", "家具", "服饰", "菜肴")
+ENCYCLOPEDIA_HEADER_KEYWORDS = (
+    "万象收藏",
+    "Omnidex",
+    "Collection Score",
+    "Omnidex Score",
+    "Folio Score",
+)
+ENCYCLOPEDIA_VALUE_HEADER_KEYWORDS = (
+    "万象收藏值",
+    "收藏值",
+    "Collection Score",
+    "Omnidex Score",
+    "Folio Score",
+)
+ENCYCLOPEDIA_PROGRESS_KEYWORDS = (
+    "收集度",
+    "Collection Progress",
+    "Collection Rate",
+    "Completion",
+    "Progress",
+)
+ENCYCLOPEDIA_CATEGORY_KEYWORDS = (
+    "生物",
+    "植物",
+    "杂物",
+    "家具",
+    "服饰",
+    "菜肴",
+    "Creatures",
+    "Plants",
+    "Items",
+    "Miscellaneous",
+    "Misc",
+    "Furniture",
+    "Clothing",
+    "Outfits",
+    "Dishes",
+)
+FOOTPRINTS_DAILY_HINT_KEYWORDS = (
+    "每日足迹行为",
+    "今日已走过星球",
+    "Daily Footprints",
+    "Footprints Today",
+    "Today's Footprints",
+    "Footprints walked today",
+)
+CLAIM_ACTION_KEYWORDS = ("领取", "Claim")
 
-REWARD_POPUP_PROMPT_KEYWORDS = ("点击屏幕继续", "点击空白处继续", "点击任意位置继续", "点击继续")
-REWARD_POPUP_TITLE_KEYWORDS = ("获得物品", "恭喜获得")
+REWARD_POPUP_PROMPT_KEYWORDS = (
+    "点击屏幕继续",
+    "点击空白处继续",
+    "点击任意位置继续",
+    "点击继续",
+    "Click anywhere to continue",
+    "Tap anywhere to continue",
+    "Click to continue",
+    "Tap to continue",
+    "Click the screen to continue",
+    "Tap the screen to continue",
+)
+REWARD_POPUP_TITLE_KEYWORDS = (
+    "获得物品",
+    "恭喜获得",
+    "Item Obtained",
+    "Obtained Item",
+    "Reward Obtained",
+    "Congratulations",
+)
 REWARD_POPUP_PROMPT_ROI = (420, 560, 440, 150)
 REWARD_POPUP_TITLE_ROI = (480, 110, 320, 95)
 
@@ -377,7 +449,7 @@ def wait_daily_orbit_badge(
                 return (frame, [])
         if now() >= deadline:
             if tab_has_badge:
-                runtime.log("「每日」页签显示待领角标，但等待时间内未见右侧奖励气泡。", detail=True)
+                runtime.log("The Daily tab shows a claimable badge, but no reward bubble appeared on the right within the wait time.", detail=True)
             return (frame, [])
         prev_frame = frame
         if slp(0.35) is False:
@@ -404,12 +476,12 @@ def claim_footprints_daily_orbit(
     frame = cap()
     if frame is None:
         return 0
-    daily_tab = runtime.find_text("每日", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
+    daily_tab = runtime.find_text(("每日", "Daily"), roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
     if daily_tab is None:
         return 0
 
     on_daily = (
-        runtime.find_text(("每日足迹行为", "今日已走过星球"), roi=FOOTPRINTS_DAILY_HINT_ROI, frame=frame)
+        runtime.find_text(FOOTPRINTS_DAILY_HINT_KEYWORDS, roi=FOOTPRINTS_DAILY_HINT_ROI, frame=frame)
         is not None
     )
     if only_if_badged and not on_daily:
@@ -500,7 +572,7 @@ def claim_footprints_current_page(
     if frame is None:
         return (0, 0)
     on_daily_initially = (
-        runtime.find_text(("每日足迹行为", "今日已走过星球"), roi=FOOTPRINTS_DAILY_HINT_ROI, frame=frame)
+        runtime.find_text(FOOTPRINTS_DAILY_HINT_KEYWORDS, roi=FOOTPRINTS_DAILY_HINT_ROI, frame=frame)
         is not None
     )
     if on_daily_initially:
@@ -516,7 +588,7 @@ def claim_footprints_current_page(
                 is_stopped=stopped,
             )
             return (claimed_perm, claimed_daily)
-        perm_tab = runtime.find_text("常驻", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
+        perm_tab = runtime.find_text(("常驻", "Ongoing", "Permanent"), roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
         if perm_tab is not None:
             x, y, w, h = perm_tab.box
             clk(x + w // 2, y + h // 2, 0.7)
@@ -547,7 +619,7 @@ def claim_footprints_current_page(
                 continue
             break
 
-        hit = runtime.find_text("领取", roi=FOOTPRINTS_CARDS_ROI, frame=frame, exact=True)
+        hit = runtime.find_text(CLAIM_ACTION_KEYWORDS, roi=FOOTPRINTS_CARDS_ROI, frame=frame, exact=True)
         if hit is not None:
             x, y, w, h = hit.box
             clk(x + w // 2, y + h // 2, 0.75)
@@ -657,19 +729,21 @@ def claim_footprints_current_page(
 def is_encyclopedia_main_header(runtime: Any, frame: np.ndarray | None) -> bool:
     if frame is None:
         return False
-    hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
+    hit = runtime.find_text(ENCYCLOPEDIA_HEADER_KEYWORDS, roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
         return False
-    return "收藏值" not in (getattr(hit, "text", "") or "")
+    text = str(getattr(hit, "text", "") or "").casefold()
+    return not any(kw.casefold() in text for kw in ENCYCLOPEDIA_VALUE_HEADER_KEYWORDS)
 
 
 def is_encyclopedia_value_header(runtime: Any, frame: np.ndarray | None) -> bool:
     if frame is None:
         return False
-    hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
+    hit = runtime.find_text(ENCYCLOPEDIA_HEADER_KEYWORDS, roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
         return False
-    return "收藏值" in (getattr(hit, "text", "") or "")
+    text = str(getattr(hit, "text", "") or "").casefold()
+    return any(kw.casefold() in text for kw in ENCYCLOPEDIA_VALUE_HEADER_KEYWORDS)
 
 
 def claim_encyclopedia_collection_value_page(
@@ -695,7 +769,7 @@ def claim_encyclopedia_collection_value_page(
         if is_encyclopedia_main_header(runtime, frame):
             break
         hit = runtime.find_text(
-            ("一键领取", "全部领取", "领取全部", "领取奖励", "领取"),
+            ("一键领取", "全部领取", "领取全部", "领取奖励", "领取", "Claim All", "Claim Rewards", "Claim"),
             roi=(100, 90, 1080, 600),
             frame=frame,
             exact=True,
@@ -804,7 +878,7 @@ def claim_encyclopedia_category_page(
                 post_frame = cap()
                 claim_btn = (
                     runtime.find_text(
-                        ("一键领取", "领取奖励", "领取"),
+                        ("一键领取", "领取奖励", "领取", "Claim All", "Claim Rewards", "Claim"),
                         roi=(100, 90, 1080, 600),
                         frame=post_frame,
                         exact=True,
@@ -836,7 +910,7 @@ def claim_encyclopedia_category_page(
             if (
                 not bar_expanded
                 and not expanded_bar_this_tab
-                and runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
+                and runtime.find_text(ENCYCLOPEDIA_PROGRESS_KEYWORDS, roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
             ):
                 expanded_bar_this_tab = True
                 clk(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], 0.65)

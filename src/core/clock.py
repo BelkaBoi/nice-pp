@@ -71,18 +71,18 @@ def get_crop_market_period(now: datetime | None = None) -> CropMarketPeriod:
 
     if current < noon:
         return CropMarketPeriod(
-            label="早市",
+            label="Morning Market",
             next_time_label="12:00",
             remaining_seconds=max(0, int((noon - current).total_seconds())),
         )
     if current < evening:
         return CropMarketPeriod(
-            label="午市",
+            label="Noon Market",
             next_time_label="20:00",
             remaining_seconds=max(0, int((evening - current).total_seconds())),
         )
     return CropMarketPeriod(
-        label="晚市",
+        label="Evening Market",
         next_time_label="06:00",
         remaining_seconds=max(0, int((next_morning - current).total_seconds())),
     )
@@ -93,5 +93,5 @@ def format_countdown(seconds: int) -> str:
     total_mins = max(0, (int(seconds) + 59) // 60)
     hours, mins = divmod(total_mins, 60)
     if hours > 0:
-        return f"{hours}小时{mins:02d}分"
-    return f"{mins}分"
+        return f"{hours}h {mins:02d}m"
+    return f"{mins}m"
