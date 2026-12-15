@@ -13,6 +13,7 @@ jobs:
     runs-on: windows-latest
     env:
       PYTHONIOENCODING: "UTF-8"
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
     steps:
       - uses: actions/checkout@v7
@@ -36,7 +37,10 @@ jobs:
         run: python -m pytest -q --cov=src --cov-branch --cov-report=xml
 
       - name: SonarQube Cloud scan
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: >-
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository) &&
+          env.SONAR_TOKEN != ''
         uses: SonarSource/sonarqube-scan-action@v8.4.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
