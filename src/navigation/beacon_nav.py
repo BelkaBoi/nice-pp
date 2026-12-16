@@ -28,6 +28,8 @@ MAP_PORTRAITS_ROI = (30, 570, 1020, 125)
 MAP_PORTRAIT_Y = 628
 MAP_PORTRAIT_XS = (107, 211, 315, 418, 521, 625, 729, 833, 937)
 MAP_SELECTED_NAME_ROI = (990, 425, 270, 75)
+# 带亲密度/每日互动面板时名字整体上移，原 ROI 只覆盖按钮文字，需要一份上扩回退区。
+MAP_SELECTED_NAME_FALLBACK_ROI = (980, 250, 295, 300)
 MAP_TRACK_BTN_ROI = (990, 485, 270, 90)
 MAP_TRACK_BTN_FALLBACK = (1135, 527)
 MAP_CLOSE_PT = (1222, 40)
@@ -274,6 +276,16 @@ def _hit_xy(hit: object) -> tuple[int, int] | None:
     return None
 
 
+def _selected_name_matches(runtime: Any, frame: np.ndarray | None, target_name: str) -> bool:
+    """先查原名字 ROI，未命中再查上扩回退区，兼容不同高度的社交信息面板。"""
+    if frame is None:
+        return False
+    keywords = _target_keywords(target_name)
+    if runtime.find_text(keywords, roi=MAP_SELECTED_NAME_ROI, frame=frame) is not None:
+        return True
+    return runtime.find_text(keywords, roi=MAP_SELECTED_NAME_FALLBACK_ROI, frame=frame) is not None
+
+
 def _select_map_target(runtime: Any, target_name: str, *, category: str = "友邻") -> bool:
     frame = runtime.capture()
     if category and callable(getattr(runtime, "click_text", None)):
@@ -288,7 +300,7 @@ def _select_map_target(runtime: Any, target_name: str, *, category: str = "友�
         if hit is not None:
             runtime.click(hit[0], hit[1], post_delay=0.6)
             check = runtime.capture()
-            if runtime.find_text(_target_keywords(target_name), roi=MAP_SELECTED_NAME_ROI, frame=check) is not None:
+            if _selected_name_matches(runtime, check, target_name):
                 return True
 
     frame = runtime.capture()
@@ -299,7 +311,7 @@ def _select_map_target(runtime: Any, target_name: str, *, category: str = "友�
             continue
         runtime.click(sx, MAP_PORTRAIT_Y, post_delay=0.45)
         check = runtime.capture()
-        if runtime.find_text(_target_keywords(target_name), roi=MAP_SELECTED_NAME_ROI, frame=check) is not None:
+        if _selected_name_matches(runtime, check, target_name):
             return True
     return False
 
@@ -519,12 +531,13 @@ def _water_side_bias(frame: np.ndarray) -> int:
 
 
 def _scene_motion(prev: np.ndarray | None, curr: np.ndarray) -> float:
-    """用侧方场景角点的共识位移判断进度，避免水面动画掩盖码头前卡阻。"""
+    """用侧方场景角点判断进度，排除水面动画及固定 HUD 对运动共识的干扰。"""
     if prev is None or prev.shape != curr.shape:
         return 99.0
     strips = (
         (prev[240:620, 60:450], curr[240:620, 60:450]),
-        (prev[240:620, 830:1220], curr[240:620, 830:1220]),
+        # 右下餐食、工具环属于固定 HUD，在低纹理沙滩上会主导 RANSAC 的静止共识。
+        (prev[240:500, 830:1220], curr[240:500, 830:1220]),
     )
     scores: list[float] = []
     for p_crop, c_crop in strips:

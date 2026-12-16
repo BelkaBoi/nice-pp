@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.1.3] - 2026-12-16
+
+### Added
+- Spam Chat with Neighbours task with map tracking, nested translation-friendly menu handling, Auto-Dialogue style advance/click fallback for farewell bubbles, configurable round limits and safe stop when Chat is unavailable.
+
+### Fixed
+- Daily Bazaar flow stability and background runtime helpers.
+- Navigation progress detection no longer counts fixed HUD elements as scene motion on low-texture beaches.
+- Map target-name lookup falls back to an expanded ROI when the social panel moves the label.
+- Chat and goodbye prompts are matched by universal roots, with pill-grouped OCR for split multiline options.
+
+### Changed
+- Version bumped to 0.1.3 across `pyproject.toml`, `src/config.py`, and `README.md`.
+
 ## [0.1.2] - 2026-12-15
 
 ### Added

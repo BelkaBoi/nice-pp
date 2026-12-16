@@ -7,12 +7,18 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
 
 from src.runtime.pp_runtime import OCRHit
 from src.tasks.NeighbourChatTask import (
     BUBBLE_INTERIOR_ROI,
     NeighbourChatResult,
     NeighbourChatTask,
+    _classify_choice_hits,
+    _group_choice_hits,
+    _is_chat_option,
+    _is_closing_option,
+    _is_submenu_open_option,
     run_neighbour_chat,
 )
 from src.vision.dialogue_pickup_vision import DialogueHit
@@ -43,6 +49,8 @@ class _FakeRuntime:
         other_options: tuple[str, ...] = (),
         stop_after_chats: int | None = None,
         dialogue_open_fails: bool = False,
+        nested_menu: bool = False,
+        closing_farewell: bool = False,
     ) -> None:
         self.clock = clock
         self.stopped = False
@@ -54,10 +62,14 @@ class _FakeRuntime:
         self.other_options = other_options
         self.stop_after_chats = stop_after_chats
         self.dialogue_open_fails = dialogue_open_fails
+        self.nested_menu = nested_menu
+        self.in_submenu = False
+        self.closing_farewell = closing_farewell
         self.chat_count = 0
         self.dialogue_advances = 0
         self.actions: list[tuple[str, Any]] = []
         self.clicks: list[tuple[int, int]] = []
+        self.clicked_texts: list[str] = []
         self.keys: list[str] = []
         self.logs: list[str] = []
         self.stop_action_index: int | None = None
@@ -73,6 +85,17 @@ class _FakeRuntime:
 
     def _menu_hits(self) -> list[OCRHit]:
         hits: list[OCRHit] = []
+        if self.nested_menu:
+            if self.in_submenu:
+                options = ("You should try this outfit!", "Let's chat!", "All good. See ya!")
+            else:
+                options = (
+                    "Starsea Voyage, here I come!",
+                    "Let's head to the Galactic Bazaar!",
+                    "Actually, there's something else...",
+                    "All good. See ya!",
+                )
+            return [OCRHit(text, (900, 297 + i * 68, 260, 40), 0.99) for i, text in enumerate(options)]
         y = 297
         if self.chat_option is not None:
             hits.append(OCRHit(self.chat_option, (900, y, 160, 40), 0.99))
@@ -138,6 +161,8 @@ class _FakeRuntime:
                 self.dialogue_advances += 1
                 if self.dialogue_advances >= 2:
                     self.state = "world"
+            elif self.state == "farewell":
+                self.state = "world"
         self.clock.sleep(post_delay)
 
     def click(self, x: int, y: int, *, post_delay: float = 0.0, **kwargs: Any) -> bool:
@@ -156,12 +181,16 @@ class _FakeRuntime:
         self.actions.append(("click_box", tuple(box)))
         if self.state == "menu":
             text = self._hit_for_box(tuple(box))
-            if text == self.chat_option and self.chat_option is not None:
+            if text is not None:
+                self.clicked_texts.append(text)
+            if self.nested_menu and not self.in_submenu and text == "Actually, there's something else...":
+                self.in_submenu = True
+            elif text == self.chat_option and self.chat_option is not None:
                 self.state = "dialogue"
                 self.chat_count += 1
                 self.dialogue_advances = 0
             elif text == self.closing_option and self.closing_option is not None:
-                self.state = "world"
+                self.state = "farewell" if self.closing_farewell else "world"
         self.clock.sleep(post_delay)
         return True
 
@@ -204,7 +233,75 @@ class _FakeDetector:
             )
         if self.runtime.state == "dialogue":
             return DialogueHit("typing", "bubble_quote.png", 1.0, 1.0)
+        if self.runtime.state == "farewell":
+            return DialogueHit("teardrop", "continue_cream.png", 1.0, 1.0)
         return None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Let's have a quick chat!",
+        "Can we talk for a bit?",
+        "Have a conversation",
+        "随便聊两句",
+        "Want to catch up?",
+    ],
+)
+def test_varied_chat_prompts_are_classified_as_chat(text):
+    assert _is_chat_option(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "See ya!",
+        "See you around!",
+        "Bye for now!",
+        "Cya!",
+        "All good. See ya!",
+        "Catch you later!",
+        "Take care!",
+        "Gotta run!",
+        "I'll get back to you...",
+        "回头见",
+        "拜拜",
+    ],
+)
+def test_varied_goodbye_prompts_are_classified_as_closing(text):
+    assert _is_closing_option(text)
+
+
+def test_normal_player_chat_reply_is_not_mistaken_for_goodbye():
+    assert not _is_closing_option("Seems something slipped into the mix there.")
+
+
+def test_submenu_open_only_matches_explicit_more_options_prompts():
+    assert _is_submenu_open_option("Actually, there's something else...")
+    assert _is_submenu_open_option("其实还有别的事……")
+    assert not _is_submenu_open_option("Starsea Voyage, here I come!")
+    assert not _is_submenu_open_option("Starsea Voyag, here I come!")
+
+
+def test_multiline_menu_ocr_fragments_are_grouped_per_choice_pill():
+    hits = [
+        OCRHit("come!", (900, 190, 60, 30), 0.95),
+        OCRHit("Starsea Voyage, here I", (900, 165, 260, 30), 0.95),
+        OCRHit("Let's head to the", (900, 270, 200, 30), 0.95),
+        OCRHit("Galacti", (900, 300, 80, 30), 0.95),
+        OCRHit("Actually,", (900, 360, 110, 30), 0.95),
+        OCRHit("there's somethin", (900, 390, 200, 30), 0.95),
+        OCRHit("else..", (900, 415, 70, 30), 0.95),
+        OCRHit("All good. See ya!", (900, 475, 200, 30), 0.95),
+    ]
+    pills = ((880, 150, 340, 90), (880, 250, 340, 90), (880, 345, 340, 100), (880, 455, 340, 70))
+    grouped = _group_choice_hits(hits, pills)
+    chat, close, others = _classify_choice_hits(grouped)
+    assert chat is None
+    assert close is not None and close.text == "All good. See ya!"
+    assert len(others) == 1
+    assert "somethin" in others[0].text.casefold()
+    assert _is_submenu_open_option(others[0].text)
 
 
 def test_task_metadata_and_default_settings():
@@ -265,6 +362,29 @@ def test_unlimited_chat_runs_until_stopped_without_extra_input():
     assert len(rt.actions) == rt.stop_action_index
 
 
+def test_nested_neighbour_menu_opens_safe_submenu_before_chatting():
+    clock = _FakeClock()
+    rt = _FakeRuntime(
+        clock,
+        chat_option="Let's chat!",
+        closing_option="All good. See ya!",
+        nested_menu=True,
+    )
+    with patch("src.tasks.NeighbourChatTask.task_time", clock):
+        result = run_neighbour_chat(
+            rt,
+            max_rounds=1,
+            delay_between_chats=0.1,
+            detector=_FakeDetector(rt),
+        )
+    assert result == NeighbourChatResult(1, "max_rounds_reached", True)
+    assert rt.chat_count == 1
+    assert rt.clicked_texts[:2] == ["Actually, there's something else...", "Let's chat!"]
+    assert "Starsea Voyage, here I come!" not in rt.clicked_texts
+    assert "Let's head to the Galactic Bazaar!" not in rt.clicked_texts
+    assert "You should try this outfit!" not in rt.clicked_texts
+
+
 def test_missing_chat_option_stops_safely_and_never_clicks_unsafe_choices():
     clock = _FakeClock()
     rt = _FakeRuntime(
@@ -306,6 +426,26 @@ def test_menu_with_only_unsafe_options_makes_no_clicks():
     assert result == NeighbourChatResult(0, "chat_unavailable", False)
     assert rt.clicks == []
     assert rt.chat_count == 0
+
+
+def test_goodbye_farewell_bubble_is_dismissed_before_returning():
+    clock = _FakeClock()
+    rt = _FakeRuntime(
+        clock,
+        chat_option=None,
+        closing_option="All good. See ya!",
+        closing_farewell=True,
+    )
+    with patch("src.tasks.NeighbourChatTask.task_time", clock):
+        result = run_neighbour_chat(
+            rt,
+            max_rounds=1,
+            delay_between_chats=0.1,
+            detector=_FakeDetector(rt),
+        )
+    assert result == NeighbourChatResult(0, "chat_unavailable", False)
+    assert rt.state == "world"
+    assert rt.keys.count("interact") >= 2
 
 
 def test_no_prompt_without_name_fails_without_sending_any_input():

@@ -34,3 +34,21 @@ def test_missing_or_textureless_scene_is_not_confident_stall_evidence():
     frame = np.full((720, 1280, 3), 100, dtype=np.uint8)
     assert _scene_motion(None, frame) > 2.2
     assert _scene_motion(frame, frame) > 2.2
+
+
+def test_fixed_action_hud_does_not_turn_moving_beach_into_stall():
+    before = np.full((720, 1280, 3), 130, dtype=np.uint8)
+    after = before.copy()
+    texture = _textured_scene()
+    # 低纹理沙滩上，固定的餐食和工具 HUD 比实际场景更容易提供角点。
+    before[510:620, 1010:1220] = texture[510:620, 1010:1220]
+    after[510:620, 1010:1220] = before[510:620, 1010:1220]
+    before[270:390, 860:970] = texture[270:390, 860:970]
+    after[270:390, 868:978] = texture[270:390, 860:970]
+    assert _scene_motion(before, after) == pytest.approx(8.0, abs=0.5)
+
+
+def test_action_hud_alone_is_not_confident_stall_evidence():
+    frame = np.full((720, 1280, 3), 130, dtype=np.uint8)
+    frame[510:620, 1010:1220] = _textured_scene()[510:620, 1010:1220]
+    assert _scene_motion(frame, frame) > 2.2

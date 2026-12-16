@@ -30,34 +30,62 @@ INTERACT_F_THRESHOLD = 0.84
 BUBBLE_INTERIOR_ROI = (360, 535, 560, 145)
 MIN_CREAM_BUBBLE_RATIO = 0.55
 
+# 只保留短词根：游戏会改写聊天/告别措辞，按词根匹配才能覆盖新句子。
 CHAT_OPTION_KEYWORDS: tuple[str, ...] = (
-    "聊一聊",
-    "闲聊",
-    "聊天",
-    "聊聊天",
-    "交谈",
-    "Chat",
-    "Talk",
-    "Small talk",
+    "聊",
+    "chat",
+    "talk",
+    "conversation",
+    "catch up",
+    "speak",
 )
 CLOSING_CHOICE_KEYWORDS: tuple[str, ...] = (
     "没什么事",
     "有其他的事",
-    "下次再说",
-    "先不了",
     "下次",
+    "先不了",
+    "没事",
     "再见",
-    "Nothing",
-    "Anything else",
-    "Maybe later",
-    "Not now",
-    "See you",
-    "Goodbye",
-    "No thanks",
-    "That's all",
-    "Talk later",
-    "Chat later",
+    "拜拜",
+    "回头见",
+    "先走了",
+    "bye",
+    "cya",
+    "seeya",
+    "seeyou",
     "later",
+    "goodnight",
+    "good night",
+    "farewell",
+    "nothing",
+    "anything else",
+    "allgood",
+    "thatsall",
+    "done",
+    "get back",
+    "take care",
+    "next time",
+    "not now",
+    "no thanks",
+    "gotta go",
+    "got to go",
+    "gotta run",
+    "have to go",
+    "head out",
+    "heading out",
+    "im off",
+    "leave",
+)
+# 只点击明确像「还有别的事」的二级菜单入口，避免 OCR 残字把传送/送礼选项当成普通分支。
+SUBMENU_OPEN_KEYWORDS: tuple[str, ...] = (
+    "somethin",  # 同时覆盖 something 及 OCR 截断的 somethin
+    "something different",
+    "other things",
+    "other stuff",
+    "别的事",
+    "其他事",
+    "其它事",
+    "还有别的",
 )
 # 除聊天与收尾外的选项默认视为危险动作：宁可停机也不误触送礼、换装或传送。
 UNSAFE_CHOICE_KEYWORDS: tuple[str, ...] = (
@@ -95,23 +123,18 @@ UNSAFE_CHOICE_KEYWORDS: tuple[str, ...] = (
     "合影",
     "Take a Photo",
     "Photo",
-    "星海旅行",
-    "星海航行",
-    "去星海",
-    "去星空街市",
+    "星海",
     "星空街市",
+    "街市",
     "返回星球",
     "逛街",
     "商店",
     "购买",
     "出售",
     "兑换",
-    "Starsea Voyage",
-    "Starsea Travel",
-    "Go to Starsea",
-    "Go to Galactic Bazaar",
-    "To Galactic Bazaar",
-    "Galactic Bazaar",
+    "starsea",
+    "galacti",
+    "bazaar",
     "Return to Planet",
     "Back to Planet",
     "Stroll Around",
@@ -134,13 +157,15 @@ UNSAFE_CHOICE_KEYWORDS: tuple[str, ...] = (
 POLL_SLEEP = 0.08
 ADVANCE_COOLDOWN = 0.24
 UNCLASSIFIED_MENU_TIMEOUT = 2.0
+MENU_SETTLE_SEC = 0.45
 CHAT_CLICK_SETTLE = 0.9
 CHOICE_CLICK_COOLDOWN = 0.4
+MAX_PRE_CHAT_MENU_CLICKS = 2
 CHAT_CYCLE_TIMEOUT = 60.0
 PROMPT_WAIT_SEC = 0.15
 PROMPT_WAIT_POLLS = 12
 
-_CHOICE_NORM_RE = re.compile(r"[\s·•:：，,。.!！?？~～]+")
+_CHOICE_NORM_RE = re.compile(r"[\s·•:：，,。.!！?？~～'’\"]+")
 
 _STOP_REASON_LABELS: dict[str, str] = {
     "max_rounds_reached": "Max rounds reached",
@@ -182,8 +207,45 @@ def _is_chat_option(text: str) -> bool:
     return _contains_keyword(text, CHAT_OPTION_KEYWORDS)
 
 
+def _is_submenu_open_option(text: str) -> bool:
+    if _is_closing_option(text) or _is_unsafe_option(text):
+        return False
+    return _contains_keyword(text, SUBMENU_OPEN_KEYWORDS)
+
+
 def _is_unsafe_option(text: str) -> bool:
     return _contains_keyword(text, UNSAFE_CHOICE_KEYWORDS)
+
+
+def _group_choice_hits(
+    hits: list[OCRHit],
+    choice_boxes: tuple[tuple[int, int, int, int], ...],
+) -> list[OCRHit]:
+    """按选项胶囊框合并多行 OCR 碎片，避免长选项被拆成无法匹配关键词的残句。"""
+    boxes = [tuple(int(v) for v in box) for box in choice_boxes if box and len(box) == 4]
+    if not boxes:
+        return hits
+    groups: list[list[OCRHit]] = [[] for _ in boxes]
+    for hit in hits:
+        box = getattr(hit, "box", None)
+        if not box or len(box) != 4:
+            continue
+        cx = float(box[0]) + float(box[2]) / 2.0
+        cy = float(box[1]) + float(box[3]) / 2.0
+        for index, (px, py, pw, ph) in enumerate(boxes):
+            if px - 8 <= cx <= px + pw + 8 and py - 8 <= cy <= py + ph + 8:
+                groups[index].append(hit)
+                break
+    grouped: list[OCRHit] = []
+    for pill_box, group in zip(boxes, groups):
+        pieces = [h for h in group if str(getattr(h, "text", "") or "").strip()]
+        if not pieces:
+            continue
+        pieces.sort(key=lambda h: (h.box[1], h.box[0]))
+        text = " ".join(str(h.text).strip() for h in pieces)
+        score = min(float(getattr(h, "score", 1.0) or 1.0) for h in pieces)
+        grouped.append(OCRHit(text, pill_box, score))
+    return grouped or hits
 
 
 def _classify_choice_hits(
@@ -315,6 +377,33 @@ def _advance_dialogue(runtime: Any, stall_count: int) -> int:
     return stall_count
 
 
+def _dismiss_dialogue(runtime: Any, detector: Any, *, timeout_s: float = 4.0) -> None:
+    """选择告别项后继续推进告别台词，直到对话真正关闭；按键无效时回退点击气泡。"""
+    started_at = task_time.monotonic()
+    detector_ready = bool(detector is not None and getattr(detector, "ready", False))
+    last_sig: np.ndarray | None = None
+    stall_count = 0
+    while task_time.monotonic() - started_at < timeout_s:
+        if runtime.stopped:
+            return
+        frame = _safe_capture(runtime)
+        if frame is None or not _dialogue_visible(frame, detector):
+            return
+        hit = detector.detect(frame, include_waiting=True) if detector_ready else None
+        if hit is not None and getattr(hit, "kind", "") == "choice":
+            # 告别项点击生效前菜单仍在屏幕上，先等它消失，避免误触默认选项。
+            runtime.sleep(0.12)
+            continue
+        sig = _bubble_sig(frame)
+        if last_sig is not None and not _sig_changed(last_sig, sig):
+            stall_count += 1
+        else:
+            stall_count = 0
+        stall_count = _advance_dialogue(runtime, stall_count)
+        last_sig = sig
+        runtime.sleep(0.20)
+
+
 def _run_chat_cycle(
     runtime: Any,
     detector: Any,
@@ -333,6 +422,10 @@ def _run_chat_cycle(
     stall_count = 0
     last_choice_click_at = -10.0
     menu_wait_since: float | None = None
+    pre_chat_menu_clicks = 0
+    last_menu_texts: list[str] = []
+    last_menu_sig: np.ndarray | None = None
+    menu_seen_at = -10.0
 
     while True:
         if runtime.stopped:
@@ -355,26 +448,38 @@ def _run_chat_cycle(
         menu_hits: list[OCRHit] = []
         if is_choice_menu or (hit is None and not detector_ready and bubble_visible):
             menu_hits = list(runtime.ocr(roi=CHOICE_ROI, frame=frame) or [])
-            if not is_choice_menu:
+            if is_choice_menu:
+                pills = tuple(getattr(hit, "choice_boxes", ()) or ())
+                menu_hits = _group_choice_hits(menu_hits, pills)
+            else:
                 # 无检测器时只认关键词选项，避免把背景文字当成对话分支点击
                 menu_hits = [
                     h for h in menu_hits if _is_chat_option(h.text) or _is_closing_option(h.text)
                 ]
 
         if is_choice_menu or (menu_hits and hit is None):
+            menu_sig = _choice_menu_sig(frame)
+            if last_menu_sig is None or _sig_changed(last_menu_sig, menu_sig):
+                last_menu_sig = menu_sig
+                menu_seen_at = now
+            if now - menu_seen_at < MENU_SETTLE_SEC:
+                runtime.sleep(POLL_SLEEP)
+                continue
             if is_choice_menu and not menu_hits:
                 if menu_wait_since is None:
                     menu_wait_since = now
                 elif now - menu_wait_since >= UNCLASSIFIED_MENU_TIMEOUT:
+                    runtime.log("[Spam Chat] Choice menu OCR returned no text.")
                     return "chatted" if clicked_chat else "chat_option_missing"
                 runtime.sleep(POLL_SLEEP)
                 continue
+            last_menu_texts = [str(getattr(h, "text", "") or "") for h in menu_hits]
             chat_opt, close_opt, other_opts = _classify_choice_hits(menu_hits)
-            menu_sig = _choice_menu_sig(frame)
 
             if chat_opt is not None:
                 menu_wait_since = None
                 if not clicked_chat:
+                    runtime.log(f"[Spam Chat] Selecting chat option: {chat_opt.text!r}")
                     runtime.click_box(chat_opt.box, post_delay=0.3)
                     clicked_chat = True
                     chat_click_attempts = 1
@@ -396,11 +501,29 @@ def _run_chat_cycle(
                     continue
                 # 聊天结束返回友邻菜单：点收尾项退出并计一轮
                 if close_opt is not None:
+                    runtime.log(f"[Spam Chat] Selecting closing option: {close_opt.text!r}")
                     runtime.click_box(close_opt.box, post_delay=0.25)
+                    _dismiss_dialogue(runtime, detector)
                 return "chatted"
 
+            submenu_opts = [h for h in other_opts if _is_submenu_open_option(h.text)]
+            if not clicked_chat and submenu_opts and pre_chat_menu_clicks < MAX_PRE_CHAT_MENU_CLICKS:
+                # 英文/部分语种把「聊一聊」藏在「其实还有别的事」二级菜单里。
+                if task_time.monotonic() - last_choice_click_at >= CHOICE_CLICK_COOLDOWN:
+                    runtime.log(f"[Spam Chat] Opening submenu option: {submenu_opts[0].text!r}")
+                    runtime.click_box(submenu_opts[0].box, post_delay=0.3)
+                    pre_chat_menu_clicks += 1
+                    last_choice_click_at = task_time.monotonic()
+                    menu_wait_since = None
+                runtime.sleep(POLL_SLEEP)
+                continue
+
             if close_opt is not None:
+                runtime.log(
+                    f"[Spam Chat] Selecting closing option: {close_opt.text!r}; menu={last_menu_texts!r}"
+                )
                 runtime.click_box(close_opt.box, post_delay=0.25)
+                _dismiss_dialogue(runtime, detector)
                 return "chatted" if clicked_chat else "chat_option_missing"
 
             if clicked_chat and is_choice_menu and other_opts:
@@ -416,6 +539,7 @@ def _run_chat_cycle(
                 if menu_wait_since is None:
                     menu_wait_since = now
                 elif now - menu_wait_since >= UNCLASSIFIED_MENU_TIMEOUT:
+                    runtime.log(f"[Spam Chat] Menu without chat option: {last_menu_texts!r}")
                     return "chat_option_missing"
                 runtime.sleep(0.12)
                 continue
@@ -428,6 +552,8 @@ def _run_chat_cycle(
             continue
 
         menu_wait_since = None
+        last_menu_sig = None
+        menu_seen_at = -10.0
         kind = str(getattr(hit, "kind", "") or "") if hit is not None else ""
         if kind == "waiting":
             runtime.sleep(0.1)

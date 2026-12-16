@@ -21,7 +21,7 @@
 </div>
 
 > [!NOTE]
-> **v0.1.1 development preview, based on upstream ok-pp.** Launching, daily rewards, fishing, navigation and resident assists are implemented, with uneven live test coverage. The fork targets the global client and English-speaking users: the application interface, settings and task strings are in English, with English game-text recognition added alongside Simplified Chinese where implemented. The primary tested target remains the global client with a Simplified Chinese game UI in a 16:9 window. See [Releases](https://github.com/BelkaBoi/nice-pp/releases) for downloads and changes.
+> **v0.1.3 development preview, based on upstream ok-pp.** Launching, daily rewards, fishing, navigation and resident assists are implemented, with uneven live test coverage. The fork targets the global client and English-speaking users: the application interface, settings and task strings are in English, with English game-text recognition added alongside Simplified Chinese where implemented. The primary tested target remains the global client with a Simplified Chinese game UI in a 16:9 window. See [Releases](https://github.com/BelkaBoi/nice-pp/releases) for downloads and changes.
 
 ## Overview
 
