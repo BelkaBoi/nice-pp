@@ -44,8 +44,15 @@ _START_RE = re.compile(
     re.IGNORECASE,
 )
 _LAUNCHER_TITLE_RE = re.compile(r"(petit\s*planet|星布谷地|hoyoplay|米哈游启动器)", re.IGNORECASE)
+# HoYoPlay 在未提升权限时弹出 UAC-подобный consent（consent.exe, Secure Desktop），
+# 此时主窗口不出现，脚本应明确提示用户确认而不是默默等待。
+_CONSENT_TITLE_RE = re.compile(r"(requesting your permission|user account control|是否允许.*更改|授权|权限)", re.IGNORECASE)
 
 _MIN_USABLE_WINDOW_SIZE = (640, 360)
+# 子会话内 HoYoPlay 启动器可能以较小尺寸/较长加载出现，放宽窗口尺寸门槛并后台轮询。
+_CHILD_LAUNCHER_MIN_WIDTH = 320
+# 子会话内启动器窗口连续取不到画面（WGC 抓帧失败）或 OCR 长时间无果时，按默认位置补位点击。
+_CHILD_LAUNCHER_BLIND_CLICK_AFTER_S = 8.0
 _GAME_WINDOW_STABLE_SECONDS = 3.0
 _START_CLICK_COOLDOWN_S = 10.0
 _UPDATE_CLICK_COOLDOWN_S = 15.0
@@ -708,7 +715,9 @@ class LauncherTask(BasePPTask):
 
     @staticmethod
     def _agent_launcher_window_spec() -> dict[str, Any]:
-        return {"exe": list(LAUNCHER_WINDOW_EXES), "hwnd_class": None, "title": "Petit Planet"}
+        # 子会话 Agent 的 GameWindow 按“标题子串”精确匹配；HoYoPlay 窗口标题常为
+        # “HoYoPlay”或本地化文案，不含 “Petit Planet”，因此仅按启动器进程名匹配。
+        return {"exe": list(LAUNCHER_WINDOW_EXES), "hwnd_class": None, "title": None}
 
     @staticmethod
     def _agent_has_game_window(client: Any) -> bool:
@@ -718,6 +727,20 @@ class LauncherTask(BasePPTask):
             return False
         for win in windows:
             if win.get("class") == GAME_HWND_CLASS and "petitplanet" in str(win.get("title") or "").casefold():
+                return True
+        return False
+
+    @staticmethod
+    def _agent_has_consent_dialog(client: Any) -> bool:
+        """返回子会话中是否存在 HoYoPlay 的权限提升（consent）对话框。"""
+        try:
+            windows = (client.call("top_windows") or {}).get("windows") or []
+        except AgentError:
+            return False
+        for win in windows:
+            cls = str(win.get("class") or "")
+            title = str(win.get("title") or "")
+            if "consent" in cls.casefold() or _CONSENT_TITLE_RE.search(title):
                 return True
         return False
 
@@ -772,9 +795,30 @@ class LauncherTask(BasePPTask):
         self._attach_child_session_game(dm, client, timeout=timeout, require_stable=True)
         return self._maybe_enter_game()
 
+    def _click_child_launcher_default(self, client: Any, info: dict[str, Any]) -> None:
+        """在子会话启动器无画面/OCR 无果时，按 HoYoPlay 右下角主动作按钮典型位置补位点击。"""
+        cw = int(info.get("width") or 0)
+        ch = int(info.get("height") or 0)
+        if cw <= 0 or ch <= 0:
+            return
+        cx = round(cw * 0.80)
+        cy = round(ch * 0.88)
+        self.log_info(
+            "Child session launcher capture unavailable or OCR found no action button; "
+            f"clicking default Start Game position ({cx}, {cy})"
+        )
+        client.try_call("front")
+        client.try_call("click", x=cx, y=cy, key="left", down_time=0.05)
+
     def _drive_child_session_launcher(self, client: Any, *, timeout: float) -> None:
-        """在子会话中临时追踪启动器窗口，通过 OCR 与子会话内真实点击完成「开始游戏 / 更新」。"""
+        """在子会话中临时追踪启动器窗口，通过 OCR 与子会话内真实点击完成「开始游戏 / 更新」。
+
+        HoYoPlay 在未提升权限时会先弹出 consent（UAC 风格，窗口在 Secure Desktop），
+        直到用户确认前主窗口不会出现。这里检测此类窗口并向用户提示，而不是静默超时；
+        同时为启动器窗口使用更宽松的尺寸阈值，并在长时间 OCR 无果时按默认按钮位置补位点击。
+        """
         game_spec = self._agent_game_window_spec()
+        consent_logged_at: float | None = None
         try:
             client.call("configure", window=self._agent_launcher_window_spec())
             self.info_set("Current Phase", "Waiting for child session launcher window")
@@ -794,12 +838,21 @@ class LauncherTask(BasePPTask):
                     continue
                 agent_lost_since = None
                 info = raw_info or {}
-                if info.get("exists") and int(info.get("width") or 0) >= _MIN_USABLE_WINDOW_SIZE[0]:
+                if info.get("exists") and int(info.get("width") or 0) >= _CHILD_LAUNCHER_MIN_WIDTH:
                     launcher_ready = True
                     self.log_info(
                         f"Child session launcher window found: size={info.get('width')}x{info.get('height')}"
                     )
                     break
+                now = self.active_time()
+                if (
+                    consent_logged_at is None or now - consent_logged_at >= 30.0
+                ) and self._agent_has_consent_dialog(client):
+                    consent_logged_at = now
+                    self.log_info(
+                        "HoYoPlay is waiting for permission elevation in the child session; "
+                        "please confirm the consent dialog so the launcher window can open."
+                    )
                 self._pause_aware_wait(0.5)
             if not launcher_ready:
                 self._abort_task("Launcher wait timed out", "Timed out waiting for the child session launcher window; check Google Play Games or launcher status")
@@ -808,6 +861,8 @@ class LauncherTask(BasePPTask):
             last_click_at = {"start": -float("inf"), "update": -float("inf")}
             clicked_start = False
             agent_lost_since = None
+            ocr_stall_since: float | None = None
+            frame_missing_since: float | None = None
             start_at = self.active_time()
             deadline = start_at + timeout
             max_deadline = start_at + max(timeout, _UPDATE_MAX_EXTENSION_S)
@@ -840,8 +895,19 @@ class LauncherTask(BasePPTask):
                 except AgentError:
                     frame = None
                 if frame is None:
+                    # 启动器窗口存在但抓不到画面（WGC 对 CEF 窗口可能失败）：别无限等帧，
+                    # 超过阈值后按窗口客户区默认位置补位点击一次「开始游戏」。
+                    now = self.active_time()
+                    if frame_missing_since is None:
+                        frame_missing_since = now
+                    elif not clicked_start and now - frame_missing_since >= _CHILD_LAUNCHER_BLIND_CLICK_AFTER_S:
+                        frame_missing_since = now
+                        self._click_child_launcher_default(client, info)
+                        last_click_at["start"] = now
+                        clicked_start = True
                     self._pause_aware_wait(0.5)
                     continue
+                frame_missing_since = None
 
                 ocr_boxes = (
                     self.ocr(
@@ -864,6 +930,18 @@ class LauncherTask(BasePPTask):
 
                 now = self.active_time()
                 if matched_action is None:
+                    # 长时间 OCR 无果：按 HoYoPlay 右下角主动作按钮典型位置补位点击一次，
+                    # 避免旋转动画/文字样式差异导致 OCR 永远识别不到「开始游戏」。
+                    if clicked_start:
+                        self._pause_aware_wait(0.6)
+                        continue
+                    if ocr_stall_since is None:
+                        ocr_stall_since = now
+                    elif now - ocr_stall_since >= 12.0:
+                        ocr_stall_since = now
+                        self._click_child_launcher_default(client, info)
+                        last_click_at["start"] = now
+                        clicked_start = True
                     self._pause_aware_wait(0.6)
                     continue
 

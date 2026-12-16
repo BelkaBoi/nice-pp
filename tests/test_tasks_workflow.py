@@ -201,6 +201,86 @@ def test_background_claim_closes_subpage_and_phone_until_world_is_confirmed(_loa
     assert rt.clicks == [(1200, 30), (58, 128)]
 
 
+def test_claim_footprints_finds_phone_app_on_full_home_and_opens_page():
+    """脚印应用位于手机主屏右列时也能被找到并打开（回归：旧左条 ROI 漏检）。"""
+    from src.tasks.ClaimTasks import PHONE_HOME_ROI, run_claim_footprints
+
+    rt = _DummyRuntime()
+    rt._use_background_input = lambda: True
+
+    phone_open = False
+    clicked_home = False
+
+    def _set_phone_open(*_args):
+        nonlocal phone_open
+        phone_open = True
+        return True
+
+    def _find_text(target, roi=None, frame=None, exact=False):
+        if clicked_home and isinstance(target, tuple) and any("Footprints" in t or "足迹" in t for t in target):
+            return SimpleNamespace(text=target[0], box=(100, 40, 200, 40))
+        return None
+
+    def _click_text(target, roi=None, post_delay=0.0, exact=False):
+        nonlocal clicked_home
+        if (
+            phone_open
+            and isinstance(target, tuple)
+            and any("Footprints" in t or "足迹" in t for t in target)
+            and tuple(roi) == PHONE_HOME_ROI
+        ):
+            clicked_home = True
+            return SimpleNamespace(text=target[0], box=(300, 250, 200, 40))
+        return None
+
+    rt._find_text_handler = _find_text
+    rt._click_text_handler = _click_text
+
+    with (
+        patch("src.tasks.ClaimTasks._is_main_hud", return_value=False),
+        patch("src.tasks.ClaimTasks._is_phone_open", return_value=True),
+        patch("src.tasks.ClaimTasks._ensure_phone_open", side_effect=_set_phone_open),
+        patch("src.tasks.ClaimTasks.claim_footprints_current_page", return_value=(0, 0)) as claim,
+        patch("src.tasks.ClaimTasks._finish_phone_subpage", return_value=True),
+    ):
+        assert run_claim_footprints(rt) is True
+    claim.assert_called_once()
+    assert clicked_home is True
+
+
+def test_claim_footprints_returns_false_when_phone_app_not_found():
+    """手机上找不到足迹应用时任务失败并安全返回，不继续领奖逻辑。"""
+    from src.tasks.ClaimTasks import run_claim_footprints
+
+    rt = _DummyRuntime()
+    rt._use_background_input = lambda: True
+
+    with (
+        patch("src.tasks.ClaimTasks._is_main_hud", return_value=False),
+        patch("src.tasks.ClaimTasks._ensure_phone_open", return_value=True),
+        patch("src.tasks.ClaimTasks._finish_phone_subpage", return_value=True) as finish,
+        patch("src.tasks.ClaimTasks.claim_footprints_current_page") as claim,
+    ):
+        assert run_claim_footprints(rt) is False
+    claim.assert_not_called()
+    finish.assert_called_once()
+
+
+def test_claim_footprints_never_blind_clicks_unverified_phone_cells():
+    """手机上未识别足迹应用时不得按固定坐标盲点应用网格。"""
+    from src.tasks.ClaimTasks import _click_phone_footprints_app
+
+    rt = _DummyRuntime()
+    rt._use_background_input = lambda: True
+
+    with (
+        patch("src.tasks.ClaimTasks._is_phone_open", return_value=True),
+        patch("src.tasks.ClaimTasks._safe_capture", return_value=np.full((720, 1280, 3), 120, dtype=np.uint8)),
+    ):
+        assert _click_phone_footprints_app(rt) is False
+    assert rt.clicks == []
+
+
 def test_world_return_never_sends_input_after_stop():
     from src.tasks.ClaimTasks import _return_to_main_hud
 

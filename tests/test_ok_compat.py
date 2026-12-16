@@ -772,6 +772,45 @@ def test_rdp_view_rebuilds_control_when_stuck_in_connecting_state(monkeypatch):
         app.processEvents()
 
 
+def test_child_session_launch_task_routes_by_game_state():
+    """ChildSession 下 RunBar/F9 Start 应路由：无游戏 -> Launch Game，有游戏 -> Enter Game。"""
+    import ok as ok_mod
+
+    from src.tasks.LauncherTask import EnterGameTask, LauncherTask
+
+    launcher_task = object.__new__(LauncherTask)
+    launcher_task.name = "Launch Game"
+    enter_task = object.__new__(EnterGameTask)
+    enter_task.name = "Enter Game"
+    executor = SimpleNamespace(onetime_tasks=[launcher_task, enter_task])
+
+    for running, expected in ((False, "Launch Game"), (True, "Enter Game")):
+        dm = SimpleNamespace(
+            uses_child_session=MagicMock(return_value=True),
+            child_session_client=MagicMock(
+                return_value=SimpleNamespace(try_call=MagicMock(return_value={"exists": running}))
+            ),
+        )
+        with patch.object(ok_mod.og, "device_manager", dm):
+            selected = ok_compat_mod._child_session_launch_task(executor)
+        assert selected is not None
+        assert selected.name == expected
+
+
+def test_child_session_launch_task_returns_none_outside_child_session():
+    """非 ChildSession 模式必须返回 None，走框架默认 start() 逻辑。"""
+    import ok as ok_mod
+
+    from src.tasks.LauncherTask import LauncherTask
+
+    launcher_task = object.__new__(LauncherTask)
+    launcher_task.name = "Launch Game"
+    executor = SimpleNamespace(onetime_tasks=[launcher_task])
+    dm = SimpleNamespace(uses_child_session=MagicMock(return_value=False))
+    with patch.object(ok_mod.og, "device_manager", dm):
+        assert ok_compat_mod._child_session_launch_task(executor) is None
+
+
 def test_executor_pause_and_run_bar_f9_stop_onetime_and_release_inputs(monkeypatch):
     """回归：按 F9 / RunBar 暂停时彻底停掉运行中与排队的单次任务，并立即释放全部键鼠。"""
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")

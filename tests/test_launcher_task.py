@@ -180,6 +180,80 @@ def test_classify_launcher_button_matches_multilingual_states():
     assert classify_launcher_button("") is None
 
 
+def test_launcher_task_agent_launcher_spec_matches_by_process_only():
+    """子会话代理按启动器进程名匹配，不得因 HoYoPlay 标题不含 “Petit Planet” 而错过。"""
+    assert LauncherTask._agent_launcher_window_spec() == {
+        "exe": ["HYP.exe", "launcher.exe"],
+        "hwnd_class": None,
+        "title": None,
+    }
+
+
+def test_launcher_task_child_session_host_drives_hoyoplay_titled_launcher():
+    """HoYoPlay 启动器标题不含 “Petit Planet” 时仍应识别并点击「开始游戏」。"""
+    task, dm, executor, _preferred = _make_bare_launcher_task(uses_child_session=True, connected=False)
+    clock = iter([float(i) for i in range(40)])
+    task.active_time = MagicMock(side_effect=lambda: next(clock, 100.0))
+    task._pause_aware_wait = MagicMock()
+
+    configured_specs: list[dict] = []
+    launched_calls: list[dict] = []
+    clicked_calls: list[dict] = []
+    state = {"target": "game", "clicked": False}
+
+    def _call(cmd, **kwargs):
+        if cmd == "ping":
+            return {"ok": True, "session": 3, "elevated": True}
+        if cmd == "configure":
+            spec = dict(kwargs["window"])
+            configured_specs.append(spec)
+            state["target"] = "launcher" if "HYP.exe" in (spec.get("exe") or []) else "game"
+            return {"ok": True}
+        if cmd == "launch":
+            launched_calls.append(dict(kwargs))
+            return {"ok": True}
+        if cmd == "top_windows":
+            if state["clicked"]:
+                return {"windows": [{"class": GAME_HWND_CLASS, "title": "PetitPlanet"}]}
+            # HoYoPlay 启动器标题没有 Petit Planet 字样
+            return {"windows": [{"class": "Chrome_WidgetWin_1", "title": "HoYoPlay"}]}
+        if cmd == "window_info":
+            if state["target"] == "launcher":
+                return {"exists": not state["clicked"], "width": 1280, "height": 720}
+            return {"exists": state["clicked"], "width": 1920, "height": 1080}
+        if cmd == "front":
+            return {"ok": True}
+        if cmd == "click":
+            clicked_calls.append(dict(kwargs))
+            state["clicked"] = True
+            return {"ok": True}
+        return {"ok": True}
+
+    fake_client = SimpleNamespace(
+        call=MagicMock(side_effect=_call),
+        try_call=MagicMock(side_effect=_call),
+        frame=MagicMock(return_value=np.zeros((720, 1280, 3), dtype=np.uint8)),
+        wait_until_reachable=MagicMock(return_value=True),
+    )
+    dm.child_session_client = MagicMock(return_value=fake_client)
+    dm.do_refresh.side_effect = lambda _current=False: setattr(executor.connected, "return_value", True)
+
+    start_box = SimpleNamespace(name="开始游戏", center=lambda: (1077, 632))
+    task.ocr = MagicMock(return_value=[start_box])
+
+    gp_uri = "googleplaygames://launch/?pid=2&id=com.HoYoverse.Planet"
+    with (
+        patch("src.tasks.LauncherTask.resolve_launch_target", return_value=("google_play", gp_uri)),
+        patch("src.tasks.LauncherTask.communicate"),
+        patch("src.tasks.LauncherTask.og", SimpleNamespace(app=None)),
+    ):
+        assert task.run() is True
+
+    assert launched_calls == [{"path": gp_uri, "args": ""}]
+    assert clicked_calls == [{"x": 1077, "y": 632, "key": "left", "down_time": 0.05}]
+    assert configured_specs[-1]["exe"] == [GAME_EXE]
+
+
 def test_launcher_task_child_session_host_drives_launcher_and_restores_game_spec():
     task, dm, executor, preferred = _make_bare_launcher_task(uses_child_session=True, connected=False)
     clock = iter([float(i) for i in range(40)])
@@ -978,6 +1052,144 @@ def test_launcher_task_drive_child_session_launcher_aborts_when_agent_disconnect
         task._drive_child_session_launcher(fake_client, timeout=180.0)
     task.log_error.assert_called_once()
     assert configured and configured[-1]["exe"] == [GAME_EXE]
+
+
+def test_child_session_launcher_fallback_click_when_ocr_finds_no_button():
+    """OCR 长时间识别不到「开始游戏」时，按 HoYoPlay 右下角典型按钮位置补位点击。"""
+    task, _, _, _ = _make_bare_launcher_task(uses_child_session=True, connected=False)
+    task._pause_aware_wait = MagicMock()
+    task.ocr = MagicMock(return_value=[])
+    task._agent_has_game_window = MagicMock(return_value=False)
+    task.loop = lambda **kwargs: iter([None])
+
+# 第一阶段找到窗口后进入驱动阶段；此处只模拟驱动阶段的时钟推进。
+    # 时间线：start_at=0.5，ocr_stall_since=1.5，第一帧 now=13.5 时超过 12s 触发补位点击。
+    clock = iter([0.5, 1.0, 1.5, 2.0, 12.0, 13.5, 14.0])
+    task.active_time = MagicMock(side_effect=lambda: next(clock, 14.0))
+
+    clicked: list[dict] = []
+    state = {"clicked": False}
+
+    def _call(cmd, **kwargs):
+        if cmd == "configure":
+            return {"ok": True}
+        if cmd == "window_info":
+            # 点击后启动器窗口消失（游戏开始加载）—— clean return
+            return {"exists": not state["clicked"], "width": 1280, "height": 720}
+        if cmd == "front":
+            return {"ok": True}
+        if cmd == "click":
+            clicked.append(dict(kwargs))
+            state["clicked"] = True
+            return {"ok": True}
+        if cmd == "top_windows":
+            return {"windows": []}
+        return {"ok": True}
+
+    fake_client = SimpleNamespace(
+        call=MagicMock(side_effect=_call),
+        try_call=MagicMock(side_effect=_call),
+        frame=MagicMock(return_value=np.zeros((720, 1280, 3), dtype=np.uint8)),
+    )
+    task._drive_child_session_launcher(fake_client, timeout=19.0)
+    assert clicked, "фолбэк-клик должен был сработать после 12s OCR-стагнации"
+    # 1280*0.80=1024, 720*0.88=634 (после округления)
+    assert clicked[0]["x"] == 1024 and clicked[0]["y"] == 634
+
+
+def test_child_session_launcher_fallback_click_when_frame_unavailable():
+    """启动器窗口存在但子会话抓帧为 None 时，超时后按默认位置补位点击，而不是永远等画面。"""
+    task, _, _, _ = _make_bare_launcher_task(uses_child_session=True, connected=False)
+    task._pause_aware_wait = MagicMock()
+    task._agent_has_game_window = MagicMock(return_value=False)
+    task.loop = lambda **kwargs: iter([None])
+    clock = iter([0.0, 0.5, 1.0, 1.5, 9.5, 10.0])
+    task.active_time = MagicMock(side_effect=lambda: next(clock, 10.0))
+
+    clicked: list[dict] = []
+    state = {"clicked": False}
+
+    def _call(cmd, **kwargs):
+        if cmd == "configure":
+            return {"ok": True}
+        if cmd == "window_info":
+            return {"exists": not state["clicked"], "width": 1280, "height": 720}
+        if cmd == "front":
+            return {"ok": True}
+        if cmd == "click":
+            clicked.append(dict(kwargs))
+            state["clicked"] = True
+            return {"ok": True}
+        if cmd == "top_windows":
+            return {"windows": []}
+        return {"ok": True}
+
+    fake_client = SimpleNamespace(
+        call=MagicMock(side_effect=_call),
+        try_call=MagicMock(side_effect=_call),
+        frame=MagicMock(return_value=None),
+    )
+    task._drive_child_session_launcher(fake_client, timeout=20.0)
+    assert clicked, "补位-клик должен сработать после 8s без кадров"
+    assert clicked[0]["x"] == 1024 and clicked[0]["y"] == 634
+
+
+def test_child_session_launcher_warns_about_consent_dialog_instead_of_silent_wait():
+    """HoYoPlay 弹权限提升 consent 时主窗口不出现；脚本应提示用户确认而不是静默超时。"""
+    task, _, _, _ = _make_bare_launcher_task(uses_child_session=True, connected=False)
+    task._pause_aware_wait = MagicMock()
+    task.loop = lambda **kwargs: iter([None] * 4)
+
+    def _call(cmd, **kwargs):
+        if cmd == "configure":
+            return {"ok": True}
+        if cmd == "top_windows":
+            return {"windows": [{"class": "$$$Secure UAP Dummy Window Class For Interim Dialog", "title": "HoYoPlay is requesting your permission"}]}
+        if cmd == "window_info":
+            return {"exists": False, "width": 0, "height": 0}
+        return {"ok": True}
+
+    fake_client = SimpleNamespace(call=MagicMock(side_effect=_call), try_call=MagicMock(side_effect=_call))
+    # 第一阶段结束（loop 耗尽）仍找不到窗口 -> 超时中止
+    with pytest.raises(TaskDisabledException, match="Timed out"):
+        task._drive_child_session_launcher(fake_client, timeout=10.0)
+    # 应提示确认 consent（不要求具体次数，只要提示过即可）
+    consent_msg = "confirm the consent dialog"
+    assert any(consent_msg in str(c.args) for c in task.log_info.call_args_list)
+
+
+def test_child_session_launcher_accepts_smaller_launcher_window():
+    """子会话内 HoYoPlay 启动器窗口尺寸可低于桌面阈值（320px 起），不应因此找不到窗口。"""
+    task, _, _, _ = _make_bare_launcher_task(uses_child_session=True, connected=False)
+    task._pause_aware_wait = MagicMock()
+    task.ocr = MagicMock(return_value=[])
+    task.loop = lambda **kwargs: iter([None])
+    clock = iter([0.5, 1.0, 1.5, 2.0, 12.0, 13.5, 14.0])
+    task.active_time = MagicMock(side_effect=lambda: next(clock, 14.0))
+    state = {"clicked": False}
+
+    def _call(cmd, **kwargs):
+        if cmd == "configure":
+            return {"ok": True}
+        if cmd == "window_info":
+            return {"exists": not state["clicked"], "width": 400, "height": 300}
+        if cmd == "front":
+            return {"ok": True}
+        if cmd == "click":
+            state["clicked"] = True
+            return {"ok": True}
+        if cmd == "top_windows":
+            return {"windows": []}
+        return {"ok": True}
+
+    fake_client = SimpleNamespace(
+        call=MagicMock(side_effect=_call),
+        try_call=MagicMock(side_effect=_call),
+        frame=MagicMock(return_value=np.zeros((300, 400, 3), dtype=np.uint8)),
+    )
+    task._drive_child_session_launcher(fake_client, timeout=15.0)
+    # 窗口尺寸 400x300 低于桌面阈值，但高于子会话阈值：能找到窗口并完成驱动（点击后窗口消失即 clean return）
+    assert state["clicked"] is True
 
 
 def test_world_hud_split_templates_match_positive_and_reject_negative_fixtures():

@@ -13,6 +13,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from src.runtime.pp_runtime import find_text_multiline
 from src.runtime.task_clock import task_time
 from src.vision.paths import vision_path
 
@@ -381,7 +382,7 @@ def dismiss_reward_popup(
             clk(640, 675, 0.55)
             dismissed = True
             continue
-        if runtime.find_text(screen_anchor, roi=anchor_roi, frame=frame) is not None:
+        if find_text_multiline(runtime, screen_anchor, roi=anchor_roi, frame=frame) is not None:
             return dismissed
         clk(640, 675, 0.55)
         dismissed = True

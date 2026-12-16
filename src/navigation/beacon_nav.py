@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 from ok import Logger
 
+from src.runtime.pp_runtime import find_text_multiline
 from src.runtime.task_clock import task_time
 from src.vision.jump_vision import has_jump_prompt as _has_jump_prompt
 from src.vision.paths import vision_path
@@ -178,7 +179,7 @@ def _match_template(
 def is_in_bazaar(runtime: Any, frame: np.ndarray | None = None) -> bool:
     """右上角出现 `街市导览` / `Bazaar Guide` 时判定当前位于星空街市。"""
     img = runtime.capture() if frame is None else frame
-    return runtime.find_text(("街市导览", "Bazaar Guide"), roi=BAZAAR_HUD_ROI, frame=img) is not None
+    return find_text_multiline(runtime, ("街市导览", "Bazaar Guide"), roi=BAZAAR_HUD_ROI, frame=img) is not None
 
 
 def _is_map_open(runtime: Any, frame: np.ndarray) -> bool:
@@ -205,7 +206,7 @@ def _slot_has_portrait(frame: np.ndarray, cx: int, cy: int = MAP_PORTRAIT_Y) -> 
 
 
 def open_map(runtime: Any) -> bool:
-    """打开星球大地图。"""
+    """打开星球大地图（优先 M 快捷键，手机菜单失败时显式关闭菜单再按 M）。"""
     for attempt in range(4):
         if runtime.stopped:
             return False
@@ -214,10 +215,15 @@ def open_map(runtime: Any) -> bool:
             return True
         if attempt < 2:
             runtime.press_key("map", post_delay=0.9, allow_brief_focus=True)
-        else:
-            runtime.press_key("phone", post_delay=0.8, allow_brief_focus=True)
-            if runtime.click_text(("地图", "Map"), roi=(90, 140, 410, 440), post_delay=0.9) is None:
-                runtime.press_key("map", post_delay=0.9, allow_brief_focus=True)
+            continue
+
+        # 手机菜单路线：打开手机并点击「地图」应用
+        runtime.press_key("phone", post_delay=0.8, allow_brief_focus=True)
+        if runtime.click_text(("地图", "Map"), roi=(90, 140, 410, 440), post_delay=0.9) is not None:
+            continue
+        # 手机菜单失败（OCR 未命中/布局不同）：先关闭手机菜单，再按 M 快捷键直接打开地图
+        runtime.press_key("phone", post_delay=0.5, allow_brief_focus=True)
+        runtime.press_key("map", post_delay=0.9, allow_brief_focus=True)
     return _is_map_open(runtime, runtime.capture())
 
 
@@ -935,6 +941,18 @@ class BeaconNavigator:
         return False
 
 
+def _wait_for_bazaar_hud(runtime: Any, *, timeout_s: float = 35.0) -> bool:
+    deadline = task_time.monotonic() + max(0.5, float(timeout_s))
+    while not getattr(runtime, "stopped", False):
+        frame = runtime.capture()
+        if frame is not None and is_in_bazaar(runtime, frame):
+            return True
+        if task_time.monotonic() >= deadline:
+            return False
+        runtime.sleep(0.5)
+    return False
+
+
 def travel_to_bazaar(runtime: Any, *, timeout_s: float = 70.0) -> bool:
     """寻路找到艾莎莎尼并通过对话传送前往星空街市。"""
     frame = runtime.capture()
@@ -971,8 +989,13 @@ def travel_to_bazaar(runtime: Any, *, timeout_s: float = 70.0) -> bool:
                 "Galactic Bazaar",
                 "Visit Galactic Bazaar",
                 "Visit the Bazaar",
+                "Go to the Bazaar",
+                "Head to the Bazaar",
+                "Take Me to the Bazaar",
                 "Stroll Around",
                 "Let's go",
+                "街市",
+                "Bazaar",
             ),
             roi=DIALOGUE_CHOICE_ROI,
             frame=frame,
@@ -1010,7 +1033,7 @@ def travel_to_bazaar(runtime: Any, *, timeout_s: float = 70.0) -> bool:
             continue
 
         if selected_bazaar:
-            if runtime.wait_for_text(("街市导览", "Bazaar Guide"), roi=BAZAAR_HUD_ROI, timeout=22.0) is not None:
+            if _wait_for_bazaar_hud(runtime, timeout_s=35.0):
                 runtime.log("Successfully teleported to the Galactic Bazaar.")
                 return True
             break

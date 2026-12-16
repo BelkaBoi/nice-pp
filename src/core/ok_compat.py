@@ -807,6 +807,35 @@ def _patch_executor_stop_and_release() -> bool:
     return True
 
 
+def _child_session_launch_task(executor: Any) -> Any | None:
+    """在 ChildSession 模式下挑选 RunBar/F9 启动应执行的任务。
+
+    游戏窗口未运行 -> ``Launch Game``（自动经启动器拉起并点击「开始游戏」）；
+    游戏已运行 -> ``Enter Game``（直接进入大世界）。否则返回 ``None``。
+    """
+    try:
+        import ok
+
+        dm = getattr(ok.og, "device_manager", None)
+        if dm is None or not (callable(getattr(dm, "uses_child_session", None)) and dm.uses_child_session()):
+            return None
+        client = dm.child_session_client() if callable(getattr(dm, "child_session_client", None)) else None
+        if client is None:
+            return None
+        info = client.try_call("window_info")
+        game_running = bool(isinstance(info, dict) and info.get("exists"))
+    except (AttributeError, OSError, ConnectionError):
+        game_running = False
+
+    from src.tasks.LauncherTask import EnterGameTask, LauncherTask
+
+    wanted = EnterGameTask if game_running else LauncherTask
+    for task in getattr(executor, "onetime_tasks", ()) or ():
+        if isinstance(task, wanted):
+            return task
+    return None
+
+
 def _patch_run_bar_hotkey_stop() -> bool:
     """修复 RunBar F9 热键在任务运行期间仅暂停不停止当前单次任务的问题。"""
     from ok.ui.qt.shell import run_bar as rb_mod
@@ -830,6 +859,15 @@ def _patch_run_bar_hotkey_stop() -> bool:
             orig_toggle(self)
             _release_executor_inputs(executor)
             return
+
+        if state.button == "start" and executor is not None:
+            launch_task = _child_session_launch_task(executor)
+            if launch_task is not None:
+                controller = getattr(getattr(og, "app", None), "start_controller", None)
+                if controller is not None and callable(getattr(controller, "start", None)):
+                    logger.info(f"ChildSession Start: routing to {launch_task.name}")
+                    controller.start(launch_task)
+                    return
 
         if state.button == "pause" and executor is not None:
             onetime_tasks = tuple(getattr(executor, "onetime_tasks", ()) or ())

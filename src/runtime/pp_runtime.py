@@ -87,6 +87,45 @@ class OCRHit:
         return (x + w // 2, y + h // 2)
 
 
+def find_text_multiline(
+    runtime: Any,
+    patterns: str | Iterable[str],
+    *,
+    roi: Sequence[int] = FULL_ROI,
+    frame: np.ndarray | None = None,
+) -> OCRHit | None:
+    """先用单条 OCR 文本匹配；未命中时把多词关键词拆词，检查各词是否都出现在 ROI 内。
+
+    英文 HUD 标签（如 ``Bazaar Guide``）在游戏内会折行显示，OCR 返回两条独立结果，
+    单条 substring 查找会漏检。
+    """
+    hit = runtime.find_text(patterns, roi=roi, frame=frame)
+    if hit is not None:
+        return hit
+    pattern_list = [patterns] if isinstance(patterns, str) else list(patterns)
+    ocr_fn = getattr(runtime, "ocr", None)
+    if not pattern_list or not callable(ocr_fn):
+        return None
+    hits = [
+        h
+        for h in (ocr_fn(roi=roi, frame=frame) or [])
+        if str(getattr(h, "text", "") or "").strip()
+    ]
+    if not hits:
+        return None
+    folded = [(h, str(h.text).strip().casefold()) for h in hits]
+    for pattern in pattern_list:
+        tokens = [tok for tok in re.split(r"\s+", str(pattern).strip().casefold()) if tok]
+        if len(tokens) < 2:
+            continue
+        if all(any(tok in text for _, text in folded) for tok in tokens):
+            for h, text in folded:
+                if tokens[0] in text:
+                    return h
+            return hits[0]
+    return None
+
+
 def normalize_frame_720p(frame: np.ndarray | None) -> np.ndarray | None:
     """将任意 16:9 游戏 BGR 帧缩放为 1280×720 连续数组，已为 720p 时零拷贝返回。"""
     if frame is None or not hasattr(frame, "shape") or frame.size == 0 or frame.ndim != 3:

@@ -25,7 +25,7 @@ import numpy as np
 from qfluentwidgets import FluentIcon
 
 from src.core.account_state import load_account_state, save_account_state
-from src.runtime.pp_runtime import PPRuntime
+from src.runtime.pp_runtime import PPRuntime, find_text_multiline
 from src.runtime.task_clock import bind_task_clock, task_time
 from src.tasks.BasePPTask import BasePPTask
 from src.vision.claim_assist import (
@@ -56,6 +56,16 @@ GROUP_DAILY = "Daily Claims"
 PHONE_APPS_ROI = (90, 140, 410, 440)
 PHONE_DOCK_ROI = (100, 570, 390, 90)
 PHONE_MAIL_FALLBACK = (368, 615)
+
+# 手机主屏应用区：覆盖左右两列，避免足迹应用位于右列时被旧的左条 ROI 漏检
+PHONE_HOME_ROI = (60, 100, 1160, 520)
+FOOTPRINTS_PHONE_KEYWORDS = (
+    "络米足迹",
+    "足迹",
+    "Loomix Footprints",
+    "Loomi Footprints",
+    "Footprints",
+)
 
 CLOSE_X_ROI = (1150, 0, 130, 100)
 CLOSE_X_FALLBACK = (1222, 40)
@@ -206,7 +216,8 @@ REDEEM_RESULT_TITLE_KEYWORDS = (
     "Confirm",
 )
 REDEEM_SUCCESS_HINTS = ("成功", "success", "successfully", "succeeded", "redeemed")
-BAZAAR_GUIDE_KEYWORDS = ("街市导览", "每日交游", "Bazaar Guide", "Daily Mingle")
+BAZAAR_GUIDE_KEYWORDS = ("街市导览", "每日交游", "Bazaar Guide", "Daily Mingle", "Daily Social")
+BAZAAR_DAILY_TAB_KEYWORDS = ("每日交游", "Daily Mingle", "Daily Social")
 BAZAAR_CAP_KEYWORDS = ("上限", "Limit", "Max")
 CLAIM_BUTTON_KEYWORDS = ("领取", "Claim")
 
@@ -390,6 +401,40 @@ def _ensure_phone_open(runtime: PPRuntime) -> bool:
     return _is_phone_open(runtime, _safe_capture(runtime))
 
 
+def _click_phone_footprints_app(runtime: PPRuntime) -> bool:
+    """在手机主屏找到并点击「络米足迹」应用，返回是否确认进入了足迹页面。
+
+    依次扫描完整主屏与底部 Dock，每次点击后验证足迹页头；绝不盲点未确认的
+    应用图标，防止误触购买/导航应用。
+    """
+    rois = (PHONE_HOME_ROI, PHONE_APPS_ROI, PHONE_DOCK_ROI)
+    for _ in range(4):
+        if runtime.stopped:
+            return False
+        frame = _safe_capture(runtime)
+        if frame is None:
+            return False
+        if runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame) is not None:
+            return True
+        if not _is_phone_open(runtime, frame):
+            runtime.sleep(0.5)
+            continue
+        for roi in rois:
+            if runtime.stopped:
+                return False
+            hit = runtime.click_text(FOOTPRINTS_PHONE_KEYWORDS, roi=roi, post_delay=1.0)
+            if hit is None:
+                continue
+            if runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5) is not None:
+                return True
+            break
+        runtime.sleep(0.6)
+    frame = _safe_capture(runtime)
+    return frame is not None and runtime.find_text(
+        FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame
+    ) is not None
+
+
 def _return_to_main_hud(runtime: PPRuntime) -> bool:
     """逐层关闭打开的界面并返回大世界主 HUD。"""
     close_tpl = _load_bgr("ui", "close_x.png")
@@ -421,6 +466,24 @@ def _finish_phone_subpage(runtime: PPRuntime) -> bool:
     if not returned and not runtime.stopped:
         runtime.log("Could not confirm return to the overworld; task cleanup incomplete.")
     return returned
+
+
+def _wait_for_multiline_text(
+    runtime: PPRuntime,
+    patterns: tuple[str, ...],
+    roi: tuple[int, int, int, int],
+    *,
+    timeout: float,
+) -> bool:
+    deadline = task_time.monotonic() + max(0.1, float(timeout))
+    while not runtime.stopped:
+        frame = _safe_capture(runtime)
+        if frame is not None and find_text_multiline(runtime, patterns, roi=roi, frame=frame) is not None:
+            return True
+        if task_time.monotonic() >= deadline:
+            return False
+        runtime.sleep(0.4)
+    return False
 
 
 def _is_card_claimed(frame: np.ndarray, cx: int, cy: int) -> bool:
@@ -851,8 +914,10 @@ def run_claim_footprints(runtime: PPRuntime) -> bool:
                     runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5)
                     is not None
                 )
-        if not opened_via_shortcut and _ensure_phone_open(runtime):
-            runtime.click_text(("络米足迹", "Loomix Footprints", "Footprints"), roi=PHONE_APPS_ROI, post_delay=1.0)
+        if not opened_via_shortcut and _ensure_phone_open(runtime) and not _click_phone_footprints_app(runtime):
+            runtime.log("Loomi Footprints app not found on the phone home; returned safely.")
+            _finish_phone_subpage(runtime)
+            return False
         if runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=4.0) is None:
             runtime.log("Could not open Loomi Footprints; returned safely.")
             _finish_phone_subpage(runtime)
@@ -958,36 +1023,35 @@ def run_claim_bazaar_daily(runtime: PPRuntime) -> bool:
         runtime.log("No game frame captured; skipping Galactic Bazaar Daily Social.")
         return False
 
-    in_guide = runtime.find_text(BAZAAR_GUIDE_KEYWORDS, roi=(20, 15, 420, 260), frame=frame) is not None
+    guide_roi = (20, 15, 420, 260)
+    in_guide = find_text_multiline(runtime, BAZAAR_GUIDE_KEYWORDS, roi=guide_roi, frame=frame) is not None
     if not in_guide:
         if _is_phone_open(runtime, frame):
             _return_to_main_hud(runtime)
             frame = _safe_capture(runtime)
             if frame is None:
                 return False
-        hud_hit = runtime.find_text(("街市导览", "Bazaar Guide"), roi=(1060, 0, 180, 100), frame=frame)
-        if hud_hit is None:
-            from src.navigation.beacon_nav import travel_to_bazaar
+        from src.navigation.beacon_nav import is_in_bazaar, travel_to_bazaar
 
-            if travel_to_bazaar(runtime):
-                frame = _safe_capture(runtime)
-                if frame is not None:
-                    hud_hit = runtime.find_text(("街市导览", "Bazaar Guide"), roi=(1060, 0, 180, 100), frame=frame)
-        if hud_hit is not None:
+        in_bazaar = is_in_bazaar(runtime, frame)
+        if not in_bazaar and travel_to_bazaar(runtime):
+            frame = _safe_capture(runtime)
+            in_bazaar = frame is not None and is_in_bazaar(runtime, frame)
+        if in_bazaar:
             if runtime._use_background_input():
                 runtime.press_key("f5", post_delay=0.35, allow_brief_focus=False)
-                if runtime.find_text(BAZAAR_GUIDE_KEYWORDS, roi=(20, 15, 420, 260)) is None:
+                if find_text_multiline(runtime, BAZAAR_GUIDE_KEYWORDS, roi=guide_roi) is None:
                     runtime.press_key("f5", post_delay=0.85, allow_brief_focus=True)
             else:
                 runtime.press_key("f5", post_delay=0.9)
-            if runtime.wait_for_text(BAZAAR_GUIDE_KEYWORDS, roi=(20, 15, 420, 260), timeout=3.5) is not None:
+            if _wait_for_multiline_text(runtime, BAZAAR_GUIDE_KEYWORDS, guide_roi, timeout=3.5):
                 frame = _safe_capture(runtime)
                 in_guide = frame is not None
     if not in_guide or frame is None:
         runtime.log("Could not enter the Galactic Bazaar or open Bazaar Guide; returned safely.")
         return False
 
-    if runtime.find_text(("每日交游", "Daily Mingle"), roi=(170, 130, 260, 100), frame=frame) is None:
+    if find_text_multiline(runtime, BAZAAR_DAILY_TAB_KEYWORDS, roi=(170, 130, 260, 100), frame=frame) is None:
         runtime.click(BAZAAR_TAB_DAILY[0], BAZAAR_TAB_DAILY[1], post_delay=0.6)
         frame = _safe_capture(runtime)
 

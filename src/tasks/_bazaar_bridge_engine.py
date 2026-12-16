@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from contextlib import suppress
 
 import numpy as np
 
@@ -333,9 +334,39 @@ class BazaarBridgeFishingEngine:
         *,
         frame=None,
     ) -> tuple[BazaarPose | None, object]:
-        img = runtime.capture() if frame is None else frame
+        """Estimate pose, never crashing on a temporary capture failure.
+
+        ``runtime.capture()`` raises ``RuntimeError`` when the capture backend briefly loses
+        the game window (ChildSession agent reconnect, alt-tab, minimized). Return
+        ``(None, None)`` so every caller treats it as a lost-pose tick; the pose-lost paths
+        already release held keys and exit cleanly.
+        """
+        try:
+            img = runtime.capture() if frame is None else frame
+        except RuntimeError:
+            return (None, None)
         pose = localizer.estimate_pose(img, hint_xy=hint_xy)
         return (pose, img)
+
+    @staticmethod
+    def _safe_capture(runtime: Runtime) -> object:
+        """Return the current 720p frame or None if the capture backend is temporarily down."""
+        try:
+            return runtime.capture()
+        except RuntimeError:
+            return None
+
+    @staticmethod
+    def _safe_release(adapter: ForegroundInput) -> None:
+        """Release all held keys without letting a dead input backend crash the engine.
+
+        ``adapter.release()`` raises the first backend error after trying every input (see
+        ``PPInputAdapter.release``). During a ChildSession reconnect the backend is gone and
+        the raise would turn a clean stop into a traceback; releasing what we can and
+        ignoring the stale-backend error matches the engine's "stop safely" contract.
+        """
+        with suppress(Exception):
+            adapter.release()
 
     def _acquire_initial_pose(
         self,
@@ -343,21 +374,52 @@ class BazaarBridgeFishingEngine:
         adapter: ForegroundInput,
         localizer: BazaarBridgeLocalizer,
     ) -> BazaarPose | None:
-        """Localize the player in unified bridge world coordinates, sweeping up to 360 deg if needed."""
+        """Localize the player in unified bridge world coordinates.
+
+        Tries the current view first, then sweeps the camera in BOTH directions (many
+        deployments start already facing the bridge, so the first rotation direction
+        matters less than coverage). If the bridge is clearly not in view, give up quickly
+        with a diagnostic message instead of silently returning None after 20 blind moves.
+        """
         pose, _ = self._estimate_pose(runtime, localizer, None)
         if pose is not None:
             return pose
-        for _ in range(20):
-            if runtime.stopped:
-                return None
-            adapter.check()
-            runtime.move_camera(190, 0)
-            runtime.sleep(0.09)
-            pose, _ = self._estimate_pose(runtime, localizer, None)
-            if pose is not None:
+
+        probe_frame = self._safe_capture(runtime)
+        if probe_frame is None:
+            probe_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        st0 = analyze_bazaar_bridge(probe_frame)
+        if not st0.bridge_visible and st0.water_left_ratio < 0.04 and st0.water_right_ratio < 0.04:
+            runtime.log(
+                "Bridge pose not found and the bridge/water is not visible on screen; "
+                "stand near the blue-gold arched bridge in the Galactic Bazaar and retry.",
+                detail=True,
+            )
+            return None
+
+        for direction in (1, -1):
+            for step in range(14):
+                if runtime.stopped:
+                    return None
+                adapter.check()
+                runtime.move_camera(190 * direction, 0)
+                runtime.sleep(0.13)
+                pose, _ = self._estimate_pose(runtime, localizer, None)
+                if pose is None:
+                    continue
                 self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=180)
                 pose2, _ = self._estimate_pose(runtime, localizer, (pose.x, pose.y))
                 return pose2 or pose
+            # After a full blind sweep one way, walk a short step forward: the player may
+            # be parked slightly outside the atlas coverage or pressed against a building.
+            if direction == 1 and not runtime.stopped:
+                adapter.check()
+                self._hold_key_timed(adapter, "forward", 0.45)
+        runtime.log(
+            "Bridge pose not found after a two-direction sweep; "
+            "stand near the blue-gold arched bridge in the Galactic Bazaar and retry.",
+            detail=True,
+        )
         return None
 
     def _rotate_to_world_yaw(
@@ -414,8 +476,8 @@ class BazaarBridgeFishingEngine:
                 # head (zero bridge/water visible below y=85, only purple rail peeking at top edge),
                 # take one short forward step toward the rail to restore normal camera distance.
                 if not squish_recovered and blind_ticks >= 3:
-                    st = analyze_bazaar_bridge(frame)
-                    if (
+                    st = analyze_bazaar_bridge(frame) if frame is not None else None
+                    if frame is not None and (
                         not st.bridge_visible
                         and st.water_left_ratio < 0.03
                         and st.water_right_ratio < 0.03
@@ -470,12 +532,16 @@ class BazaarBridgeFishingEngine:
 
         def _release_move_keys() -> None:
             nonlocal held_x, held_y
-            if held_x is not None:
-                adapter._up(adapter.bindings.get(held_x))
-                held_x = None
-            if held_y is not None:
-                adapter._up(adapter.bindings.get(held_y))
-                held_y = None
+            for attr in ("held_x", "held_y"):
+                key = held_x if attr == "held_x" else held_y
+                if key is None:
+                    continue
+                with suppress(Exception):
+                    adapter._up(adapter.bindings.get(key))
+                if attr == "held_x":
+                    held_x = None
+                else:
+                    held_y = None
 
         try:
             while (task_time.monotonic() - start) < max_seconds and not runtime.stopped:
@@ -497,9 +563,10 @@ class BazaarBridgeFishingEngine:
                             or (target_y < 0.0 and last_pose.y < -40.0)
                         )
                     ):
-                        st_ex = analyze_bazaar_bridge(frame)
+                        st_ex = analyze_bazaar_bridge(frame) if frame is not None else None
                         if (
-                            not st_ex.bridge_visible
+                            frame is not None
+                            and not st_ex.bridge_visible
                             and st_ex.water_left_ratio < 0.04
                             and st_ex.water_right_ratio < 0.04
                         ):
@@ -614,7 +681,9 @@ class BazaarBridgeFishingEngine:
         adapter.release()
         fwd_b = adapter.bindings.get("forward")
         start = task_time.monotonic()
-        prev_frame = runtime.capture()
+        prev_frame = self._safe_capture(runtime)
+        if prev_frame is None:
+            return
         st = analyze_bazaar_bridge(prev_frame)
         if st.curb_water_y is not None and st.curb_water_y >= target_curb_y:
             self._hold_key_timed(adapter, "forward", 0.14)
@@ -627,7 +696,9 @@ class BazaarBridgeFishingEngine:
             while (task_time.monotonic() - start) < max_seconds and not runtime.stopped:
                 adapter.check()
                 runtime.sleep(0.07)
-                frame = runtime.capture()
+                frame = self._safe_capture(runtime)
+                if frame is None:
+                    break
                 st = analyze_bazaar_bridge(frame)
                 if st.curb_water_y is not None and st.curb_water_y >= target_curb_y:
                     break
@@ -654,9 +725,10 @@ class BazaarBridgeFishingEngine:
         offset_x = fish.cx - 640.0
         if abs(offset_x) <= 165.0:
             return
-        st = analyze_bazaar_bridge(runtime.capture())
-        if not st.bridge_visible:
+        frame = self._safe_capture(runtime)
+        if frame is None:
             return
+        st = analyze_bazaar_bridge(frame)
 
         if offset_x < -165.0:
             if side == "left" and st.bridge_left_x is not None and st.bridge_left_x >= 1030:
@@ -1606,10 +1678,10 @@ class BazaarBridgeFishingEngine:
             if runtime.stopped:
                 return False
             if pose is None:
-                sampler.submit(runtime.capture(), "bazaar_pose_lost", meta={"frame_kind": "startup"}, priority=True)
+                sampler.submit(self._safe_capture(runtime), "bazaar_pose_lost", meta={"frame_kind": "startup"}, priority=True)
                 runtime.log("Could not localize the current position from the bridge view; stand near the blue-gold arched bridge in the Galactic Bazaar and retry.")
                 return False
-            sampler.submit(runtime.capture(), "bazaar_startup", meta={"frame_kind": "startup"})
+            sampler.submit(self._safe_capture(runtime), "bazaar_startup", meta={"frame_kind": "startup"})
 
             # Pick initial bank and starting corner directly from true metric world coordinates.
             bank_idx = 0 if pose.y < 0.0 else 1
@@ -1664,7 +1736,7 @@ class BazaarBridgeFishingEngine:
                                     approach_x=spot.get("approach_x"),
                                 )
                     if pose is None:
-                        sampler.submit(runtime.capture(), "bazaar_pose_lost")
+                        sampler.submit(self._safe_capture(runtime), "bazaar_pose_lost")
                         pose_lost_failure = True
                         runtime.log(f"Heading to {spot['label']}: lost bridge localization; Bazaar Bridge Auto-Fishing stopped safely.")
                         break
@@ -1746,12 +1818,19 @@ class BazaarBridgeFishingEngine:
                     if cleared and not runtime.stopped:
                         pose = self._acquire_initial_pose(runtime, adapter, localizer)
                 if pose is None:
-                    sampler.submit(runtime.capture(), "bazaar_pose_lost")
+                    sampler.submit(self._safe_capture(runtime), "bazaar_pose_lost")
                     pose_lost_failure = True
                     runtime.log("Could not relocalize the bridge pose after crossing or a 180° turn; Bazaar Bridge Auto-Fishing stopped safely.")
                     break
                 crossings += 1
                 bank_idx += 1
+        except RuntimeError:
+            # Temporary capture/input backend failure (ChildSession reconnect, minimized
+            # window, alt-tab). Release held keys and fail the session cleanly instead of
+            # surfacing a raw traceback to the user.
+            self._safe_release(adapter)
+            runtime.log("Game capture/input backend disconnected during Bazaar Bridge Auto-Fishing; stopped safely.")
+            return False
         finally:
             stats_tracker.finish(
                 status="stopped" if runtime.stopped else ("interrupted" if pose_lost_failure else "completed"),
@@ -1774,7 +1853,7 @@ class BazaarBridgeFishingEngine:
                 },
             )
 
-            adapter.release()
+            self._safe_release(adapter)
 
         eat_summary = f", auto-eat {eats} times" if eats > 0 else ""
         cross_summary = f", bridge crossings {crossings} times" if crossings > 0 else ""
@@ -1789,3 +1868,6 @@ class BazaarBridgeFishingEngine:
             f"Galactic Bazaar Bridge Auto-Fishing finished: casts {casts}, catches {catches} fish{cross_summary}{avoid_summary}{eat_summary}{harvest_note}."
         )
         return not pose_lost_failure
+
+
+
