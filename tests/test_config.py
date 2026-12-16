@@ -87,6 +87,7 @@ def test_registered_tasks_groups_custom_tabs_and_assets():
         "BazaarBridgeFishingTask",
         "AutoCookTask",
         "AutoNavigateTask",
+        "NeighbourChatTask",
         "CloseGameTask",
     }
     assert expected_onetime <= onetime_names

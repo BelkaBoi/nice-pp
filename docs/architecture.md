@@ -46,8 +46,9 @@ ok-pp/
 │       ├── CoastalFishingTask.py    # 海岸巡逻自动钓鱼（引擎位于 _coastal_fishing_engine.py）
 │       ├── BazaarBridgeFishingTask.py # 星空街市绕桥自动钓鱼（引擎位于 _bazaar_bridge_engine.py）
 │       ├── AutoCookTask.py          # 安全自动做菜
-│       ├── AutoNavigateTask.py      # 自动寻路
-│       ├── CloseGameTask.py         # 安全关闭游戏
+│       ├── AutoNavigateTask.py       # 自动寻路
+│       ├── NeighbourChatTask.py      # 循环与友邻聊天（Spam Chat with Neighbours）
+│       ├── CloseGameTask.py          # 安全关闭游戏
 │       ├── ResidentAssistTask.py    # 11 项常驻辅助触发任务
 │       └── AutoDialogTask.py        # 剧情「跳过」按钮触发任务（向后兼容）
 ├── ok_templates/                    # 源 16:9 完整截图与源 COCO 标注（兼作回归测试夹具）

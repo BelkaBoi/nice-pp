@@ -209,6 +209,7 @@ config = {
         ["src.tasks.BazaarBridgeFishingTask", "BazaarBridgeFishingTask"],
         ["src.tasks.AutoCookTask", "AutoCookTask"],
         ["src.tasks.AutoNavigateTask", "AutoNavigateTask"],
+        ["src.tasks.NeighbourChatTask", "NeighbourChatTask"],
         ["src.tasks.CloseGameTask", "CloseGameTask"],
         ["ok", "DiagnosisTask"],
         ["src.tasks.LauncherTask", "EnterGameTask"],
