@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.1.4] - 2026-12-16
+
+### Fixed
+- Neighbour chat now recognizes invitation phrasings such as "Got a sec?", "Got a minute?" and "Have a moment?".
+- Two-option neighbour goodbye menus select the sole safe option as the chat entry point regardless of wording.
+
 ## [0.1.3] - 2026-12-16
 
 ### Added

@@ -38,6 +38,20 @@ CHAT_OPTION_KEYWORDS: tuple[str, ...] = (
     "conversation",
     "catch up",
     "speak",
+    "got a sec",
+    "got a min",
+    "got a moment",
+    "got time",
+    "have a sec",
+    "have a min",
+    "have a moment",
+    "have time",
+    "free to chat",
+    "free to talk",
+    "up for a chat",
+    "up for a talk",
+    "wanna chat",
+    "wanna talk",
 )
 CLOSING_CHOICE_KEYWORDS: tuple[str, ...] = (
     "没什么事",
@@ -475,6 +489,17 @@ def _run_chat_cycle(
                 continue
             last_menu_texts = [str(getattr(h, "text", "") or "") for h in menu_hits]
             chat_opt, close_opt, other_opts = _classify_choice_hits(menu_hits)
+            if (
+                chat_opt is None
+                and not clicked_chat
+                and is_choice_menu
+                and len(menu_hits) == 2
+                and close_opt is not None
+                and len(other_opts) == 1
+            ):
+                # 两选项告别菜单里的唯一安全项就是继续聊天的入口（措辞会变）。
+                chat_opt = other_opts[0]
+                other_opts = []
 
             if chat_opt is not None:
                 menu_wait_since = None

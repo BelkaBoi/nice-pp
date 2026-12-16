@@ -51,6 +51,7 @@ class _FakeRuntime:
         dialogue_open_fails: bool = False,
         nested_menu: bool = False,
         closing_farewell: bool = False,
+        chat_from_other: str | None = None,
     ) -> None:
         self.clock = clock
         self.stopped = False
@@ -65,6 +66,7 @@ class _FakeRuntime:
         self.nested_menu = nested_menu
         self.in_submenu = False
         self.closing_farewell = closing_farewell
+        self.chat_from_other = chat_from_other
         self.chat_count = 0
         self.dialogue_advances = 0
         self.actions: list[tuple[str, Any]] = []
@@ -185,7 +187,9 @@ class _FakeRuntime:
                 self.clicked_texts.append(text)
             if self.nested_menu and not self.in_submenu and text == "Actually, there's something else...":
                 self.in_submenu = True
-            elif text == self.chat_option and self.chat_option is not None:
+            elif (text == self.chat_option and self.chat_option is not None) or (
+                text == self.chat_from_other and self.chat_from_other is not None
+            ):
                 self.state = "dialogue"
                 self.chat_count += 1
                 self.dialogue_advances = 0
@@ -246,6 +250,11 @@ class _FakeDetector:
         "Have a conversation",
         "随便聊两句",
         "Want to catch up?",
+        "Got a sec?",
+        "Got a minute?",
+        "Do you have a second?",
+        "Have a moment?",
+        "Free to talk?",
     ],
 )
 def test_varied_chat_prompts_are_classified_as_chat(text):
@@ -383,6 +392,27 @@ def test_nested_neighbour_menu_opens_safe_submenu_before_chatting():
     assert "Starsea Voyage, here I come!" not in rt.clicked_texts
     assert "Let's head to the Galactic Bazaar!" not in rt.clicked_texts
     assert "You should try this outfit!" not in rt.clicked_texts
+
+
+def test_two_option_goodbye_menu_treats_unique_safe_option_as_chat():
+    clock = _FakeClock()
+    rt = _FakeRuntime(
+        clock,
+        chat_option=None,
+        closing_option="Talk to you later!",
+        other_options=("Mind hanging out for a bit?",),
+        chat_from_other="Mind hanging out for a bit?",
+    )
+    with patch("src.tasks.NeighbourChatTask.task_time", clock):
+        result = run_neighbour_chat(
+            rt,
+            max_rounds=1,
+            delay_between_chats=0.1,
+            detector=_FakeDetector(rt),
+        )
+    assert result == NeighbourChatResult(1, "max_rounds_reached", True)
+    assert rt.chat_count == 1
+    assert rt.clicked_texts[0] == "Mind hanging out for a bit?"
 
 
 def test_missing_chat_option_stops_safely_and_never_clicks_unsafe_choices():
