@@ -1,0 +1,63 @@
+name: Auto-tag on main push
+
+# При каждом push в main (кроме push тегов) ставит следующий патч-тег v0.1.x.
+# Лаунчер PyAppify в установленных приложениях видит новый тег при следующей
+# проверке обновлений и предлагает Update. Версию в файлах не трогает.
+
+on:
+  push:
+    branches: [main]
+    tags-ignore:
+      - 'v*'
+    paths-ignore:
+      - '.github/workflows/auto-tag.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  auto-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check if HEAD is already tagged
+        id: check
+        run: |
+          if git tag --points-at HEAD | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "HEAD is already tagged; skipping auto-tag."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compute next patch version
+        id: version
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          last=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+          if [ -z "$last" ]; then
+            echo "No version tags found, starting at 0.1.0"
+            next="v0.1.0"
+          else
+            IFS='.' read -r major minor patch <<< "${last#v}"
+            patch=$((patch + 1))
+            next="v${major}.${minor}.${patch}"
+          fi
+          echo "last=$last"
+          echo "next=$next"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+
+      - name: Tag and push
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$NEXT" -m "auto: release $NEXT"
+          git push origin "$NEXT"
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
