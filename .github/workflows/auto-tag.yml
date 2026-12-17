@@ -10,10 +10,11 @@ on:
     tags-ignore:
       - 'v*'
     paths-ignore:
-      - '.github/workflows/auto-tag.yml'
+      - '.github/workflows/**'
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   auto-tag:
@@ -60,4 +61,11 @@ jobs:
           git tag -a "$NEXT" -m "auto: release $NEXT"
           git push origin "$NEXT"
         env:
+          NEXT: ${{ steps.version.outputs.next }}
+
+      - name: Trigger build workflow
+        if: steps.check.outputs.skip != 'true'
+        run: gh workflow run build.yml --ref main -f tag="$NEXT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEXT: ${{ steps.version.outputs.next }}
