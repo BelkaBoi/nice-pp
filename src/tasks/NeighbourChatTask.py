@@ -173,6 +173,7 @@ ADVANCE_COOLDOWN = 0.24
 UNCLASSIFIED_MENU_TIMEOUT = 2.0
 MENU_SETTLE_SEC = 0.45
 CHAT_CLICK_SETTLE = 0.9
+MAX_CHAT_START_CLICKS = 3
 CHOICE_CLICK_COOLDOWN = 0.4
 MAX_PRE_CHAT_MENU_CLICKS = 2
 CHAT_CYCLE_TIMEOUT = 60.0
@@ -185,6 +186,7 @@ _STOP_REASON_LABELS: dict[str, str] = {
     "max_rounds_reached": "Max rounds reached",
     "stopped": "Stopped by user",
     "chat_unavailable": "Chat option unavailable",
+    "chat_start_timeout": "Chat did not start",
     "no_neighbour_prompt": "No Neighbour in range",
     "navigation_failed": "Navigation failed",
     "no_frame": "No game frame",
@@ -446,7 +448,7 @@ def _run_chat_cycle(
             return "stopped"
         now = task_time.monotonic()
         if now - started_at >= cycle_timeout:
-            return "chatted" if clicked_chat else "timeout"
+            return "chatted" if clicked_chat and content_seen else "chat_start_timeout"
 
         frame = _safe_capture(runtime)
         if frame is None:
@@ -516,15 +518,22 @@ def _run_chat_cycle(
                     and chat_menu_sig is not None
                     and not _sig_changed(menu_sig, chat_menu_sig)
                 )
+                if not content_seen:
+                    # 聊天还没真正打开时绝不能点告别项；菜单停留多一秒就继续点聊天入口或重试。
+                    if same_menu and (task_time.monotonic() - chat_clicked_at) < CHAT_CLICK_SETTLE:
+                        runtime.sleep(POLL_SLEEP)
+                        continue
+                    if chat_click_attempts < MAX_CHAT_START_CLICKS:
+                        runtime.click_box(chat_opt.box, post_delay=0.3)
+                        chat_click_attempts += 1
+                        chat_clicked_at = task_time.monotonic()
+                        chat_menu_sig = menu_sig
+                        continue
+                    return "chat_start_timeout"
                 if same_menu and (task_time.monotonic() - chat_clicked_at) < CHAT_CLICK_SETTLE:
                     runtime.sleep(POLL_SLEEP)
                     continue
-                if same_menu and not content_seen and chat_click_attempts < 2:
-                    runtime.click_box(chat_opt.box, post_delay=0.3)
-                    chat_click_attempts += 1
-                    chat_clicked_at = task_time.monotonic()
-                    continue
-                # 聊天结束返回友邻菜单：点收尾项退出并计一轮
+                # 已经出现过聊天内容且回到友邻菜单：点收尾项退出并计一轮
                 if close_opt is not None:
                     runtime.log(f"[Spam Chat] Selecting closing option: {close_opt.text!r}")
                     runtime.click_box(close_opt.box, post_delay=0.25)

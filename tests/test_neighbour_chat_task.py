@@ -52,6 +52,7 @@ class _FakeRuntime:
         nested_menu: bool = False,
         closing_farewell: bool = False,
         chat_from_other: str | None = None,
+        ignore_chat_clicks: int = 0,
     ) -> None:
         self.clock = clock
         self.stopped = False
@@ -67,6 +68,7 @@ class _FakeRuntime:
         self.in_submenu = False
         self.closing_farewell = closing_farewell
         self.chat_from_other = chat_from_other
+        self.ignore_chat_clicks = ignore_chat_clicks
         self.chat_count = 0
         self.dialogue_advances = 0
         self.actions: list[tuple[str, Any]] = []
@@ -190,9 +192,12 @@ class _FakeRuntime:
             elif (text == self.chat_option and self.chat_option is not None) or (
                 text == self.chat_from_other and self.chat_from_other is not None
             ):
-                self.state = "dialogue"
-                self.chat_count += 1
-                self.dialogue_advances = 0
+                if self.ignore_chat_clicks > 0:
+                    self.ignore_chat_clicks -= 1
+                else:
+                    self.state = "dialogue"
+                    self.chat_count += 1
+                    self.dialogue_advances = 0
             elif text == self.closing_option and self.closing_option is not None:
                 self.state = "farewell" if self.closing_farewell else "world"
         self.clock.sleep(post_delay)
@@ -413,6 +418,49 @@ def test_two_option_goodbye_menu_treats_unique_safe_option_as_chat():
     assert result == NeighbourChatResult(1, "max_rounds_reached", True)
     assert rt.chat_count == 1
     assert rt.clicked_texts[0] == "Mind hanging out for a bit?"
+
+
+def test_chat_click_retry_never_presses_leave_when_menu_lingers():
+    clock = _FakeClock()
+    rt = _FakeRuntime(
+        clock,
+        chat_option="Got a minute?",
+        closing_option="Talk to you later!",
+        ignore_chat_clicks=1,
+    )
+    with patch("src.tasks.NeighbourChatTask.task_time", clock):
+        result = run_neighbour_chat(
+            rt,
+            max_rounds=1,
+            delay_between_chats=0.1,
+            detector=_FakeDetector(rt),
+        )
+    assert result == NeighbourChatResult(1, "max_rounds_reached", True)
+    assert rt.chat_count == 1
+    assert rt.clicked_texts.count("Got a minute?") == 2
+    assert "Talk to you later!" not in rt.clicked_texts
+
+
+def test_chat_click_failure_does_not_click_leave_or_count_chat():
+    clock = _FakeClock()
+    rt = _FakeRuntime(
+        clock,
+        chat_option="Got a minute?",
+        closing_option="Talk to you later!",
+        ignore_chat_clicks=99,
+    )
+    with patch("src.tasks.NeighbourChatTask.task_time", clock):
+        result = run_neighbour_chat(
+            rt,
+            max_rounds=1,
+            delay_between_chats=0.1,
+            max_failures=1,
+            detector=_FakeDetector(rt),
+        )
+    assert result == NeighbourChatResult(0, "chat_unavailable", False)
+    assert rt.chat_count == 0
+    assert rt.clicked_texts
+    assert "Talk to you later!" not in rt.clicked_texts
 
 
 def test_missing_chat_option_stops_safely_and_never_clicks_unsafe_choices():
