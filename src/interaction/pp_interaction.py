@@ -1,8 +1,8 @@
 """《星布谷地》（Petit Planet）专用 Windows 交互层。
 
-面向非 ChildSession 普通桌面后台运行，针对 Unity 2022.3 (IL2CPP) + MHYSDKInputSystem 封装：
-- UI 操作完全后台无切焦：用户活动礼让 + WH_MOUSE_LL 租约保护 + 借光标物理位移累积回放；
-- 键盘支持后台消息及礼让借焦扫描码；原始按键与转向结束后归还焦点和光标；
+面向非 ChildSession 普通桌面运行，针对 Unity 2022.3 (IL2CPP) + MHYSDKInputSystem 封装：
+- UI 操作默认后台执行：窗口消息 + WH_MOUSE_LL 租约保护 + 借光标物理位移累积回放；
+- 原始键盘、相对视角与 Alt HUD 必要步骤按需置前，核对实际前台后输入并按约定还焦；
 - 与 ChildSessionInteraction 对齐 move_relative / operate 等接口，便于 BasePPTask 透明路由。
 """
 
@@ -49,8 +49,6 @@ from src.interaction.window import (
     set_cursor_pos,
     unclip_cursor_if_background,
     wake_background_window,
-    yield_for_user_idle,
-    yield_for_user_mouse,
 )
 
 logger = Logger.get_logger(__name__)
@@ -92,9 +90,25 @@ _MOUSE_MSG_MAP = {
     "middle": (win32con.WM_MBUTTONDOWN, win32con.MK_MBUTTON, win32con.WM_MBUTTONUP),
 }
 
+# 历史实机探针确认这些 Unity 原始按键没有可依赖的后台窗口消息路径。
+_FOREGROUND_KEY_NAMES = frozenset(
+    {
+        "esc", "escape", "e", "w", "a", "s", "d", "f", "r",
+        "lshift", "rshift", "lctrl", "rctrl", "lalt", "ralt", "alt",
+        "tab", "space",
+    }
+)
+
+
+def _key_name(key: Any) -> str:
+    """把按键别名归一化，供动作能力判断使用（不参与 Win32 发送）。"""
+    if isinstance(key, int):
+        return {win32con.VK_ESCAPE: "esc", win32con.VK_TAB: "tab", win32con.VK_SPACE: "space"}.get(key, str(key))
+    return str(key).strip().lower()
+
 
 class PPInteraction(PostMessageInteraction):
-    """星布谷地专用交互实现：非 ChildSession 后台无感 UI 交互 + 双通道键盘与 3D 相对视角。"""
+    """普通桌面交互，按动作在窗口消息和前台输入之间分流。"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -105,19 +119,81 @@ class PPInteraction(PostMessageInteraction):
         self._saved_cursor: tuple[int, int] | None = None
         # 配对跟踪当前按下的键盘和鼠标键，供异常/退出时安全释放
         self._pressed_fg_vks: dict[int, int] = {}
+        # 后台按键按 VK 记录实际投递的 HWND，断线重绑后不能把抬键发到新窗口。
         self._pressed_bg_vks: dict[int, int] = {}
         self._key_focus_origin: tuple[int, tuple[int, int]] | None = None
+        self._fg_restore_flags: dict[int, bool] = {}
         self._held_mouse_buttons: dict[str, int] = {}
-        # Unity 的原始键盘需要真实激活；仅在输入期间借焦，最后一个原始键释放后归还。
+        self._held_mouse_hwnds: dict[str, int] = {}
+        # BasePPTask 以该标记识别桌面后台交互层；实际前台语义由动作能力和任务标记决定。
         self.foreground_keyboard: bool = True
-        # 是否在借光标前礼让用户的实时鼠标操作
-        self.yield_user_input: bool = True
+        # 任务级前台范围：完整前台任务只切焦一次，结束时统一处理可选还焦。
+        self._foreground_scope_active: bool = False
+        self._foreground_scope_origin: tuple[int, tuple[int, int]] | None = None
+        self._foreground_scope_restore: bool = True
         # 后台借光标前是否校验目标点位于工作区安全边界（避开任务栏与屏外）
         self.check_clickable_work_area: bool = True
+
+    def on_run(self) -> None:
+        """框架在首帧前调用：仅显式前台任务开启任务级前台范围。"""
+        task = self._current_task()
+        if not getattr(task, "requires_foreground_input", False):
+            return
+        self.begin_foreground_scope(restore_focus=bool(getattr(task, "restore_focus_after_run", True)))
+
+    def _current_task(self) -> Any:
+        """通过设备管理器读取执行器当前任务，兼容 GUI、CLI 与 MCP 的同一入口。"""
+        hwnd_window = getattr(self, "hwnd_window", None)
+        device_manager = getattr(hwnd_window, "device_manager", None)
+        executor = getattr(device_manager, "executor", None)
+        return getattr(executor, "current_task", None)
+
+    def begin_foreground_scope(self, *, restore_focus: bool = True) -> bool:
+        """开启任务级前台范围；已处于范围内时不重复切焦。"""
+        if self._foreground_scope_active:
+            return True
+        hwnd = self._target_hwnd()
+        if not hwnd:
+            return False
+        # 置前前记录原焦点，任务结束时只在游戏仍前台且原窗口有效时归还。
+        origin = (
+            (int(win32gui.GetForegroundWindow() or 0), get_cursor_pos()) if not is_foreground(hwnd) else None
+        )
+        if not self.ensure_foreground():
+            return False
+        self._foreground_scope_active = True
+        self._foreground_scope_restore = bool(restore_focus)
+        self._foreground_scope_origin = origin
+        return True
+
+    def end_foreground_scope(self, *, restore_focus: bool | None = None) -> None:
+        """任务退出点统一释放输入并按需归还任务开始前的前台窗口与光标。"""
+        if not self._foreground_scope_active:
+            return
+        self._foreground_scope_active = False
+        restore = self._foreground_scope_restore if restore_focus is None else bool(restore_focus)
+        origin = self._foreground_scope_origin
+        self._foreground_scope_origin = None
+        try:
+            self.release_all()
+        finally:
+            if restore and origin is not None:
+                self._restore_focus(origin)
+
+    def _restore_focus(self, origin: tuple[int, tuple[int, int]]) -> None:
+        """仅在游戏仍前台且原窗口有效时归还焦点与光标。"""
+        previous_window, previous_cursor = origin
+        hwnd = self._target_hwnd()
+        if is_foreground(hwnd) and is_valid_window(previous_window) and activate_window(
+            previous_window, timeout=0.3
+        ):
+            unclip_cursor_if_background(hwnd)
+            self._move_cursor_tracked(*previous_cursor)
 
     def on_destroy(self) -> None:
         """退出或重建设备时，安全释放所有按住的键鼠并卸载物理鼠标钩子。"""
         try:
+            self.end_foreground_scope()
             self.release_all()
         finally:
             try:
@@ -132,6 +208,11 @@ class PPInteraction(PostMessageInteraction):
     # ==================== 窗口与坐标辅助 ====================
 
     def _target_hwnd(self) -> int:
+        manager = getattr(self.hwnd_window, "device_manager", None)
+        uses_child_session = getattr(manager, "uses_child_session", None)
+        if uses_child_session is not None and uses_child_session():
+            # 切换捕获方式到远程代理时，旧交互实例可能仍持有有效的宿主窗口。
+            return 0
         hwnd = self.hwnd
         if is_valid_window(hwnd):
             return int(hwnd)
@@ -205,7 +286,15 @@ class PPInteraction(PostMessageInteraction):
             return False
         if rebind_delay > 0:
             time.sleep(rebind_delay)
-        return is_foreground(hwnd)
+        return self._foreground_ready(hwnd)
+
+    def _foreground_ready(self, expected_hwnd: int) -> bool:
+        """确保切焦后目标未变化且确实成为系统前台，防止向错误窗口继续输入。"""
+        return bool(expected_hwnd and self._target_hwnd() == expected_hwnd and is_foreground(expected_hwnd))
+
+    def _target_stable(self, expected_hwnd: int) -> bool:
+        """后台输入前复核目标窗口仍有效且未切换，避免向错误窗口继续发送。"""
+        return bool(expected_hwnd and self._target_hwnd() == expected_hwnd and is_valid_window(expected_hwnd))
 
     def input_ready(self) -> bool:
         """检查当前原始输入是否已正确指向游戏。"""
@@ -251,13 +340,11 @@ class PPInteraction(PostMessageInteraction):
         restore: bool = True,
         lease_s: float = MouseInputBlocker.DEFAULT_LEASE_S,
     ):
-        """在后台点击/拖拽/滚轮期间礼让用户活动、短时借用光标，结束后按位移回放原子还原。"""
+        """在后台点击/拖拽/滚轮期间短时借用光标，结束后按位移回放原子还原。"""
         is_outer = self._operate_depth == 0
         saved: tuple[int, int] | None = None
         blocked = False
         try:
-            if is_outer and self.yield_user_input:
-                yield_for_user_mouse()
             if block and is_outer:
                 self.block_input(lease_s=lease_s)
                 blocked = True
@@ -281,13 +368,11 @@ class PPInteraction(PostMessageInteraction):
                     self.unblock_input()
 
     def operate(self, fun: Callable[[], Any], block: bool = True, restore_cursor: bool = True) -> Any:
-        """批量输入上下文：包裹多步操作，只礼让、保存和位移回放还原一次物理光标。"""
+        """批量输入上下文：包裹多步操作，只保存和位移回放还原一次物理光标。"""
         with self._input_lock:
             is_outer = self._operate_depth == 0
             blocked = False
             try:
-                if is_outer and self.yield_user_input:
-                    yield_for_user_mouse()
                 if block and is_outer:
                     self.block_input(lease_s=3.5)
                     blocked = True
@@ -316,9 +401,11 @@ class PPInteraction(PostMessageInteraction):
     def move(self, x: int, y: int, down_btn: int = 0) -> int:
         with self._input_lock:
             hwnd = self._target_hwnd()
-            if not hwnd:
+            if not self._target_stable(hwnd):
                 return 0
             wake_background_window(hwnd, settle=0.0)
+            if not self._target_stable(hwnd):
+                return 0
             _, _, abs_x, abs_y, lparam = self._resolve_coords(x, y)
             self._move_cursor_tracked(abs_x, abs_y)
             send_window_message(hwnd, win32con.WM_MOUSEMOVE, down_btn, lparam)
@@ -334,46 +421,47 @@ class PPInteraction(PostMessageInteraction):
         move: bool = True,
         key: str = "left",
         hold_alt: bool = False,
-    ) -> None:
-        """后台安全点击：唤醒 Unity -> 校验安全工作区 -> 借光标刷新悬停 -> 发送点击 -> 回放还原光标。"""
+    ) -> bool:
+        """后台安全点击；任一安全守卫拒绝动作时返回 False，避免上层误判已执行。"""
         with self._input_lock:
             hwnd = self._target_hwnd()
             if not hwnd:
-                return
+                return False
             btn_down, btn_mk, btn_up = _MOUSE_MSG_MAP.get(key, _MOUSE_MSG_MAP["left"])
             _, _, abs_x, abs_y, lparam = self._resolve_coords(x, y)
             hold = max(float(down_time), _MIN_CLICK_HOLD_S)
 
-            if not wake_background_window(hwnd):
-                return
+            if not wake_background_window(hwnd) or not self._target_stable(hwnd):
+                return False
 
             if move and x >= 0 and y >= 0:
                 if not self._point_allowed_for_borrow(hwnd, abs_x, abs_y):
-                    return
-                if (
-                    hold_alt and not is_foreground(hwnd) and self.yield_user_input
-                    and not yield_for_user_idle(hwnd=hwnd)
-                ):
-                    return
+                    return False
                 # Unity New Input System 读取实时物理光标，必须借光标再发消息
                 with self._borrowed_cursor(abs_x, abs_y, block=True, restore=True):
-                    previous_foreground = int(win32gui.GetForegroundWindow() or 0) if hold_alt else 0
+                    previous_foreground = 0
                     alt_pressed = False
                     try:
                         if hold_alt:
                             # 游戏的光标模式读取真实 Alt 状态，仅发窗口消息不能解锁 HUD 点击。
+                            if not is_foreground(hwnd):
+                                previous_foreground = int(win32gui.GetForegroundWindow() or 0)
                             alt_pressed = self.send_key_down("lalt", foreground=True)
-                            if not alt_pressed:
-                                return
+                            if not alt_pressed or not self._foreground_ready(hwnd):
+                                return False
                             time.sleep(0.04)
                             self._move_cursor_tracked(abs_x, abs_y)
-                        send_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lparam)
+                        if not self._target_stable(hwnd):
+                            return False
+                        if not send_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lparam):
+                            return False
                         time.sleep(_HOVER_SETTLE_S)
-                        send_window_message(hwnd, btn_down, btn_mk, lparam)
+                        if not self._target_stable(hwnd) or not send_window_message(hwnd, btn_down, btn_mk, lparam):
+                            return False
                         try:
                             time.sleep(hold)
                         finally:
-                            send_window_message(hwnd, btn_up, 0, lparam)
+                            released = send_window_message(hwnd, btn_up, 0, lparam)
                     finally:
                         try:
                             if alt_pressed:
@@ -381,18 +469,21 @@ class PPInteraction(PostMessageInteraction):
                         finally:
                             # 先归还焦点，外层光标租约才能在游戏解除锁鼠后还原用户位置。
                             if (
-                                previous_foreground and previous_foreground != hwnd
-                                and is_foreground(hwnd) and is_valid_window(previous_foreground)
+                                previous_foreground and not self._foreground_scope_active
+                                and self._foreground_ready(hwnd) and is_valid_window(previous_foreground)
                             ):
                                 activate_window(previous_foreground, timeout=0.3)
             else:
                 # 无坐标 / move=False 场景（如后台钓鱼收线）：直接投递消息，不干扰物理鼠标
-                post_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lparam)
-                post_window_message(hwnd, btn_down, btn_mk, lparam)
+                if not post_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lparam):
+                    return False
+                if not self._target_stable(hwnd) or not post_window_message(hwnd, btn_down, btn_mk, lparam):
+                    return False
                 try:
                     time.sleep(hold)
                 finally:
-                    post_window_message(hwnd, btn_up, 0, lparam)
+                    released = post_window_message(hwnd, btn_up, 0, lparam)
+            return bool(released)
 
     def right_click(
         self,
@@ -421,37 +512,42 @@ class PPInteraction(PostMessageInteraction):
         name: str | None = None,
         key: str = "left",
         move: bool = True,
-    ) -> None:
-        """按下鼠标键并保持（用于钓鱼收线、长按等场景）；配套调用 mouse_up 释放。"""
+    ) -> bool:
+        """按下鼠标键并保持；只有消息目标通过全部校验后才记录持有状态。"""
         with self._input_lock:
             hwnd = self._target_hwnd()
             if not hwnd:
-                return
+                return False
             btn_down, btn_mk, _ = _MOUSE_MSG_MAP.get(key, _MOUSE_MSG_MAP["left"])
             _, _, abs_x, abs_y, lparam = self._resolve_coords(x, y)
-            if not wake_background_window(hwnd):
-                return
+            if not wake_background_window(hwnd) or not self._target_stable(hwnd):
+                return False
             if move and x >= 0 and y >= 0:
                 if not self._point_allowed_for_borrow(hwnd, abs_x, abs_y):
-                    return
+                    return False
                 self._move_cursor_tracked(abs_x, abs_y)
-                send_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lparam)
+                if not send_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lparam):
+                    return False
                 time.sleep(0.02)
-            else:
-                post_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lparam)
-            send_window_message(hwnd, btn_down, btn_mk, lparam)
+            elif not post_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lparam):
+                return False
+            if not self._target_stable(hwnd) or not send_window_message(hwnd, btn_down, btn_mk, lparam):
+                return False
             self._held_mouse_buttons[key] = lparam
+            self._held_mouse_hwnds[key] = hwnd
+            return True
 
-    def mouse_up(self, key: str = "left") -> None:
-        """释放鼠标键。"""
+    def mouse_up(self, key: str = "left") -> bool:
+        """释放鼠标键；始终发回按下时的原始窗口，不因目标切换误发到新窗口。"""
         with self._input_lock:
-            hwnd = self._target_hwnd()
-            lparam = self._held_mouse_buttons.pop(key, make_lparam(*self.mouse_pos))
-            if not hwnd:
-                return
+            lparam = self._held_mouse_buttons.pop(key, None)
+            hwnd = self._held_mouse_hwnds.pop(key, self._target_hwnd())
+            if lparam is None or not is_valid_window(hwnd):
+                return False
             _, _, btn_up = _MOUSE_MSG_MAP.get(key, _MOUSE_MSG_MAP["left"])
-            send_window_message(hwnd, btn_up, 0, lparam)
+            released = send_window_message(hwnd, btn_up, 0, lparam)
             unclip_cursor_if_background(hwnd)
+            return bool(released)
 
     def scroll(self, x: int, y: int, scroll_amount: int) -> None:
         """后台滚轮：使用屏幕绝对坐标作为 WM_MOUSEWHEEL 的 LPARAM，并借光标刷新悬停。"""
@@ -475,7 +571,7 @@ class PPInteraction(PostMessageInteraction):
             return True
         with self._input_lock:
             hwnd = self._target_hwnd()
-            if not hwnd or not wake_background_window(hwnd):
+            if not hwnd or not wake_background_window(hwnd) or not self._target_stable(hwnd):
                 return False
             _, _, abs_x, abs_y, client_lp = self._resolve_coords(x, y)
             if not self._point_allowed_for_borrow(hwnd, abs_x, abs_y):
@@ -487,13 +583,16 @@ class PPInteraction(PostMessageInteraction):
             wparam_x = win32api.MAKELONG(0, max(-32768, min(32767, int(dx)))) if dx else 0
 
             with self._borrowed_cursor(abs_x, abs_y, block=True, restore=True):
-                send_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, client_lp)
+                if not send_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, client_lp):
+                    return False
                 time.sleep(0.04)
                 for idx in range(repeat):
-                    if dy:
-                        send_window_message(hwnd, win32con.WM_MOUSEWHEEL, wparam_y, screen_lp)
-                    if dx:
-                        send_window_message(hwnd, 0x020E, wparam_x, screen_lp)
+                    if not self._target_stable(hwnd):
+                        return False
+                    if dy and not send_window_message(hwnd, win32con.WM_MOUSEWHEEL, wparam_y, screen_lp):
+                        return False
+                    if dx and not send_window_message(hwnd, 0x020E, wparam_x, screen_lp):
+                        return False
                     if idx + 1 < repeat and gap > 0:
                         time.sleep(gap)
             return True
@@ -506,16 +605,16 @@ class PPInteraction(PostMessageInteraction):
         to_y: int,
         duration: int = 500,
         settle_time: float = 0.1,
-    ) -> None:
+    ) -> bool:
         """后台平滑拖拽（duration 单位毫秒）：跨过 Unity 拖拽阈值，并用终点停顿消除 ScrollRect 惯性。"""
         with self._input_lock:
             hwnd = self._target_hwnd()
-            if not hwnd or not wake_background_window(hwnd):
-                return
+            if not hwnd or not wake_background_window(hwnd) or not self._target_stable(hwnd):
+                return False
             cx0, cy0, sx0, sy0, lp0 = self._resolve_coords(from_x, from_y)
-            cx1, cy1, sx1, sy1, lp1 = self._resolve_coords(to_x, to_y)
+            cx1, cy1, sx1, sy1, _ = self._resolve_coords(to_x, to_y)
             if not self._point_allowed_for_borrow(hwnd, sx0, sy0) or not self._point_allowed_for_borrow(hwnd, sx1, sy1):
-                return
+                return False
             duration_s = max(0.08, float(duration) / 1000.0)
             hold_s = max(0.0, float(settle_time))
             dist = math.hypot(cx1 - cx0, cy1 - cy0)
@@ -523,11 +622,17 @@ class PPInteraction(PostMessageInteraction):
             lease_s = max(MouseInputBlocker.DEFAULT_LEASE_S, duration_s + hold_s + 1.0)
 
             with self._borrowed_cursor(sx0, sy0, block=True, restore=True, lease_s=lease_s):
-                send_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lp0)
+                if not send_window_message(hwnd, win32con.WM_MOUSEMOVE, 0, lp0):
+                    return False
                 time.sleep(0.025)
-                send_window_message(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lp0)
+                if not self._target_stable(hwnd) or not send_window_message(
+                    hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lp0,
+                ):
+                    return False
                 try:
                     time.sleep(0.015)
+                    if not self._target_stable(hwnd):
+                        return False
                     start_cx, start_cy, start_sx, start_sy = cx0, cy0, sx0, sy0
                     if dist >= 40.0:
                         # 先小步越过 Unity EventSystem 默认 pixelDragThreshold，稳定触发 OnBeginDrag
@@ -538,12 +643,15 @@ class PPInteraction(PostMessageInteraction):
                         start_sy = round(sy0 + (sy1 - sy0) * frac)
                         last_lp = make_lparam(start_cx, start_cy)
                         self._move_cursor_tracked(start_sx, start_sy)
-                        send_window_message(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, last_lp)
+                        if not send_window_message(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, last_lp):
+                            return False
                         time.sleep(_DRAG_STEP_INTERVAL_S)
 
                     t0 = time.monotonic()
                     last_pt = (start_cx, start_cy)
                     while True:
+                        if not self._target_stable(hwnd):
+                            return False
                         if hasattr(self._mouse_blocker, "renew_lease"):
                             self._mouse_blocker.renew_lease(1.5)
                         elapsed = time.monotonic() - t0
@@ -556,22 +664,19 @@ class PPInteraction(PostMessageInteraction):
                         if (cx, cy) != last_pt or u >= 1.0:
                             last_lp = make_lparam(cx, cy)
                             self._move_cursor_tracked(sx, sy)
-                            send_window_message(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, last_lp)
+                            if not send_window_message(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, last_lp):
+                                return False
                             last_pt = (cx, cy)
                         if u >= 1.0:
                             break
                         time.sleep(min(_DRAG_STEP_INTERVAL_S, max(0.0, duration_s - (time.monotonic() - t0))))
 
-                    if last_lp != lp1:
-                        last_lp = lp1
-                        self._move_cursor_tracked(sx1, sy1)
-                        send_window_message(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, lp1)
-
                     # 终点按住衰减 ScrollRect 惯性速度
                     if hold_s > 0:
                         time.sleep(hold_s)
                 finally:
-                    send_window_message(hwnd, win32con.WM_LBUTTONUP, 0, last_lp)
+                    released = send_window_message(hwnd, win32con.WM_LBUTTONUP, 0, last_lp)
+                return released
 
     def move_mouse_relative(
         self,
@@ -582,31 +687,25 @@ class PPInteraction(PostMessageInteraction):
         delay: float = 0.005,
         activate: bool = True,
     ) -> bool:
-        """借用前台发送相对视角位移，结束后归还原窗口与光标。"""
+        """相对视角需要真实前台；动作结束或任务范围结束后归还焦点与光标。"""
         with self._input_lock:
             hwnd = self._target_hwnd()
-            previous_window = 0
-            previous_cursor = None
-            if activate and hwnd and not is_foreground(hwnd):
-                if self.yield_user_input and not yield_for_user_idle(hwnd=hwnd):
-                    return False
-                previous_window = int(win32gui.GetForegroundWindow() or 0)
-                previous_cursor = get_cursor_pos()
+            if not hwnd:
+                return False
+            origin: tuple[int, tuple[int, int]] | None = None
+            was_foreground = bool(activate and is_foreground(hwnd))
+            if activate and not was_foreground:
+                origin = (int(win32gui.GetForegroundWindow() or 0), get_cursor_pos())
             try:
-                if activate and not self.ensure_foreground():
+                if activate and not was_foreground and not self.ensure_foreground():
+                    return False
+                if not self._foreground_ready(hwnd):
                     return False
                 return send_mouse_relative(dx, dy, steps=steps, delay=delay)
             finally:
-                # 用户已自行切走时保持其选择，不抢回旧窗口或覆盖新的光标位置。
-                if (
-                    previous_window
-                    and is_foreground(hwnd)
-                    and is_valid_window(previous_window)
-                    and activate_window(previous_window, timeout=0.3)
-                ):
-                    unclip_cursor_if_background(hwnd)
-                    if previous_cursor is not None:
-                        set_cursor_pos(*previous_cursor)
+                # 用户已自行切走或任务仍在前台范围时，保持当前选择，不抢回旧窗口。
+                if origin and not self._foreground_scope_active and self._foreground_ready(hwnd):
+                    self._restore_focus(origin)
 
     def move_relative(self, dx: int, dy: int) -> bool:
         """兼容 ``ChildSessionInteraction.move_relative`` 签名的单步相对移动入口。"""
@@ -614,19 +713,24 @@ class PPInteraction(PostMessageInteraction):
 
     # ==================== 键盘操作 ====================
 
-    def _restore_key_focus(self) -> None:
+    def _resolve_foreground(self, key: Any, foreground: bool | None) -> bool:
+        """显式参数优先；未指定时按动作能力和当前任务范围决定是否使用真实焦点。"""
+        if foreground is not None:
+            return bool(foreground)
+        if self._foreground_scope_active:
+            return True
+        return _key_name(key) in _FOREGROUND_KEY_NAMES
+
+    def _restore_key_focus(self, *, restore: bool = True) -> None:
         """归还最后一个原始键的焦点租约；用户已自行切窗时保留其新选择。"""
-        if self._pressed_fg_vks or self._key_focus_origin is None:
+        if not restore:
+            self._key_focus_origin = None
             return
-        previous_window, previous_cursor = self._key_focus_origin
+        if self._foreground_scope_active or self._pressed_fg_vks or self._key_focus_origin is None:
+            return
+        origin = self._key_focus_origin
         self._key_focus_origin = None
-        hwnd = self._target_hwnd()
-        if (
-            is_foreground(hwnd) and is_valid_window(previous_window)
-            and activate_window(previous_window, timeout=0.3)
-        ):
-            unclip_cursor_if_background(hwnd)
-            set_cursor_pos(*previous_cursor)
+        self._restore_focus(origin)
 
     def send_key(
         self,
@@ -634,18 +738,18 @@ class PPInteraction(PostMessageInteraction):
         down_time: float = 0.05,
         *,
         foreground: bool | None = None,
-        restore_focus: bool = False,
+        restore_focus: bool = True,
     ) -> bool:
-        """发送配对按键；原始输入短暂借焦后归还，纯消息输入不切焦。"""
+        """发送配对按键；默认归还借用的焦点，需要保留前台时须显式关闭还焦。"""
         with self._input_lock:
-            use_fg = self.foreground_keyboard if foreground is None else bool(foreground)
-            if not self.send_key_down(key, foreground=use_fg):
+            use_fg = self._resolve_foreground(key, foreground)
+            if not self.send_key_down(key, foreground=use_fg, restore_focus=restore_focus):
                 return False
             try:
                 time.sleep(max(float(down_time), 0.02))
             finally:
-                self.send_key_up(key, foreground=use_fg)
-            return True
+                released = self.send_key_up(key, foreground=use_fg)
+            return released
 
     def send_key_down(
         self,
@@ -653,13 +757,14 @@ class PPInteraction(PostMessageInteraction):
         activate: bool = True,
         *,
         foreground: bool | None = None,
+        restore_focus: bool = True,
     ) -> bool:
         """按下按键。支持后台原子突发 PostMessage 与前台 SendInput 扫描码双通道。"""
         with self._input_lock:
             if is_mouse_button(key):
                 return self._post_xbutton(key, is_down=True)
 
-            use_fg = self.foreground_keyboard if foreground is None else bool(foreground)
+            use_fg = self._resolve_foreground(key, foreground)
             vk = self._resolve_vk(key)
 
             if use_fg:
@@ -669,22 +774,21 @@ class PPInteraction(PostMessageInteraction):
                 if not is_foreground(hwnd):
                     if not activate:
                         return False
-                    if self.yield_user_input and not yield_for_user_idle(hwnd=hwnd):
-                        return False
                     if self._key_focus_origin is None:
                         self._key_focus_origin = (int(win32gui.GetForegroundWindow() or 0), get_cursor_pos())
                 try:
                     if activate and not self.ensure_foreground():
                         return False
-                    if not self.input_ready() or not send_scancode_key(vk, is_up=False):
+                    if not self._foreground_ready(hwnd) or not send_scancode_key(vk, is_up=False):
                         return False
                     self._pressed_fg_vks[vk] = self._pressed_fg_vks.get(vk, 0) + 1
+                    self._fg_restore_flags[vk] = bool(restore_focus)
                     return True
                 finally:
                     self._restore_key_focus()
 
             hwnd = self._target_hwnd()
-            if not hwnd:
+            if not self._target_stable(hwnd):
                 return False
             # 后台按键把 WM_ACTIVATE + WM_SETFOCUS + WM_KEYDOWN 无间隙连续投递，避免帧边界清焦
             if activate and not is_foreground(hwnd):
@@ -694,7 +798,7 @@ class PPInteraction(PostMessageInteraction):
             lparam = make_key_lparam(vk, is_up=False, alt_down=(vk in _SYS_KEYS))
             ok = post_window_message(hwnd, msg, vk, lparam)
             if ok:
-                self._pressed_bg_vks[vk] = self._pressed_bg_vks.get(vk, 0) + 1
+                self._pressed_bg_vks[vk] = hwnd
             return ok
 
     def send_key_up(
@@ -713,36 +817,37 @@ class PPInteraction(PostMessageInteraction):
             # 按下时确定的通道必须配对释放，期间切窗不能把扫描码 KEYUP 变成窗口消息。
             if self._pressed_fg_vks.get(vk, 0) > 0:
                 self._pressed_fg_vks[vk] -= 1
+                restore = True
                 if self._pressed_fg_vks[vk] <= 0:
                     self._pressed_fg_vks.pop(vk, None)
+                    restore = self._fg_restore_flags.pop(vk, True)
                 try:
                     return send_scancode_key(vk, is_up=True)
                 finally:
-                    self._restore_key_focus()
+                    self._restore_key_focus(restore=restore)
 
-            use_fg = self.foreground_keyboard if foreground is None else bool(foreground)
-            if use_fg and vk not in self._pressed_bg_vks:
-                return False
-
-            self._pressed_bg_vks.pop(vk, None)
-            hwnd = self._target_hwnd()
-            if not hwnd:
+            hwnd = self._pressed_bg_vks.pop(vk, None)
+            if not hwnd or not is_valid_window(hwnd):
                 return False
             msg = win32con.WM_SYSKEYUP if vk in _SYS_KEYS else win32con.WM_KEYUP
             lparam = make_key_lparam(vk, is_up=True, alt_down=(vk in _SYS_KEYS))
             return post_window_message(hwnd, msg, vk, lparam)
 
-    def input_text(self, text: str, activate: bool = True) -> None:
+    def input_text(self, text: str, activate: bool = True) -> bool:
         """向输入框后台投递字符（如兑换码输入），不抢占前台焦点。"""
         with self._input_lock:
             hwnd = self._target_hwnd()
             if not hwnd:
-                return
-            if activate:
-                wake_background_window(hwnd)
+                return False
+            if activate and not wake_background_window(hwnd):
+                return False
             for ch in text:
-                post_window_message(hwnd, win32con.WM_CHAR, ord(ch), 0)
+                if not self._target_stable(hwnd):
+                    return False
+                if not post_window_message(hwnd, win32con.WM_CHAR, ord(ch), 0):
+                    return False
                 time.sleep(0.015)
+            return True
 
     def release_all(self) -> None:
         """紧急/收尾清理：释放当前由本交互层按住的所有键盘和鼠标键，防止卡键。"""
@@ -752,19 +857,24 @@ class PPInteraction(PostMessageInteraction):
                     send_scancode_key(vk, is_up=True)
             finally:
                 self._pressed_fg_vks.clear()
+                self._fg_restore_flags.clear()
                 self._restore_key_focus()
 
             hwnd = self._target_hwnd()
-            if hwnd:
-                for vk in list(self._pressed_bg_vks):
+            for vk, target in self._pressed_bg_vks.items():
+                if is_valid_window(target):
                     msg = win32con.WM_SYSKEYUP if vk in _SYS_KEYS else win32con.WM_KEYUP
-                    post_window_message(hwnd, msg, vk, make_key_lparam(vk, is_up=True))
-                for btn, lparam in list(self._held_mouse_buttons.items()):
+                    post_window_message(target, msg, vk, make_key_lparam(vk, is_up=True, alt_down=vk in _SYS_KEYS))
+            for btn, lparam in self._held_mouse_buttons.items():
+                release_hwnd = self._held_mouse_hwnds.get(btn, hwnd)
+                if is_valid_window(release_hwnd):
                     _, _, btn_up = _MOUSE_MSG_MAP.get(btn, _MOUSE_MSG_MAP["left"])
-                    post_window_message(hwnd, btn_up, 0, lparam)
+                    post_window_message(release_hwnd, btn_up, 0, lparam)
+            if hwnd:
                 unclip_cursor_if_background(hwnd)
             self._pressed_bg_vks.clear()
             self._held_mouse_buttons.clear()
+            self._held_mouse_hwnds.clear()
 
     def _post_xbutton(self, key: Any, *, is_down: bool) -> bool:
         hwnd = self._target_hwnd()

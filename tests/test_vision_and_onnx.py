@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import cv2
 import numpy as np
 
@@ -21,7 +23,7 @@ from src.vision.dialogue_pickup_vision import (
     match_dialogue_choice_blacklist,
     parse_pickup_keywords,
 )
-from src.vision.food_vision import FoodVision, is_overeat_confirm_texts
+from src.vision.food_vision import FoodStatus, FoodVision, is_overeat_confirm_texts, perform_safe_eat
 
 
 def _draw_synthetic_slot(frame: np.ndarray, cy: int, bg_bgr: np.ndarray) -> None:
@@ -100,6 +102,24 @@ def test_openvino_onnx_models_load_and_infer_safely():
     assert cls_res is not None
     assert cls_res.label in ("none", "miss", "solid", "red")
     assert 0.0 <= cls_res.confidence <= 1.0
+
+
+def test_eat_requires_delivery_and_visible_food_bar():
+    runtime = Mock(stopped=False)
+    vision = Mock()
+    zero = FoodStatus(True, True, True)
+    hidden = FoodStatus(False, False, False)
+    vision.inspect.return_value = zero
+    runtime.press_key.return_value = False
+    assert perform_safe_eat(runtime, vision, "empty") == (False, 0, "empty")
+    runtime.capture.assert_not_called()
+
+    runtime.press_key.return_value = True
+    runtime.capture.side_effect = ["hidden", "restored"]
+    vision.inspect.side_effect = [zero, hidden, hidden]
+    vision.is_hud_visible.side_effect = lambda frame: frame != "hidden"
+    result = perform_safe_eat(runtime, vision, "empty", idle_hud_ready_fn=lambda frame: True)
+    assert result == (True, 1, "restored")
 
 
 def test_food_dialogue_and_pickup_filters():

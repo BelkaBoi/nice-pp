@@ -1140,8 +1140,8 @@ class FishingVision:
         )
 
     def is_fishing_rod_equipped(self, frame: np.ndarray) -> bool:
-        """Return True when the bottom-right HUD shows the fishing rod as the idle active tool."""
-        return self.rod_action_score(frame) >= ROD_ACTION_CC_THRESHOLD
+        """轮盘展开时仍显示右下角钓竿图标，必须同时排除轮盘。"""
+        return self.rod_action_score(frame) >= ROD_ACTION_CC_THRESHOLD and self.find_wheel_rod_slot(frame) is None
 
     def is_fishing_rod_active(self, frame: np.ndarray) -> bool:
         """Return True when the rod icon is in its shifted active slot (aiming or cast in water).
@@ -2216,12 +2216,7 @@ def ensure_fishing_rod_equipped(
     frame: np.ndarray | None = None,
     max_attempts: int = 2,
 ) -> bool:
-    """Auto-switch to the fishing rod via the tool wheel if another tool is equipped.
-
-    Checks the skin-independent bottom-right white action icon first (0 ms overhead when already
-    holding a fishing rod). Supports both hold-and-release and toggle wheel behavior,
-    as well as both locked-pointer and unlocked-cursor selection.
-    """
+    """优先确认空闲持竿，只有需要切换工具时才短暂占用前台。"""
     if not vision.rod_action_ready:
         return True
 
@@ -2271,6 +2266,11 @@ def ensure_fishing_rod_equipped(
             if vision.is_fishing_rod_equipped(curr):
                 return True
 
+    with adapter.tool_wheel_scope():
+        return _select_wheel_rod(runtime, adapter, vision, max_attempts)
+
+
+def _select_wheel_rod(runtime, adapter, vision: FishingVision, max_attempts: int) -> bool:
     tool_key = "tool_ring"
 
     def _wheel_open(img: np.ndarray) -> bool:
@@ -2294,8 +2294,10 @@ def ensure_fishing_rod_equipped(
         tab_held = False
         slot_xy = WHEEL_ROD_DEFAULT_XY
         try:
-            if adapter.key_down(tool_key):
-                tab_held = True
+            if not adapter.key_down(tool_key):
+                runtime.log("Could not press the tool wheel key; check the game window and permissions.")
+                return False
+            tab_held = True
             runtime.sleep(0.28)
             wheel_frame = runtime.capture()
             if not _wheel_open(wheel_frame):

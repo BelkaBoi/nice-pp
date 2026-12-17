@@ -76,36 +76,37 @@ def test_find_launcher_exe_walks_up_from_game_dir(tmp_path: Path):
     assert find_launcher_exe(game_exe) == str(launcher_exe.resolve())
 
 
-def test_read_channel_info_and_google_play_detection(tmp_path: Path):
-    _, game_exe = _create_fake_install(tmp_path / "gp")
-    game_dir = game_exe.parent
-    (game_dir / "config.ini").write_text(
-        "[General]\nchannel=1\nsub_channel=6\ncps=planetpcgoogle\n",
-        encoding="utf-8",
+def test_read_channel_info_and_google_play_detection(tmp_path: Path, monkeypatch):
+    launcher, game_exe = _create_fake_install(tmp_path / "gp")
+    official, official_exe = _create_fake_install(tmp_path / "official")
+    _, other = _create_fake_install(tmp_path / "other")
+    entries = [
+        {"InstallPath": str(tmp_path), "Channel": "1_0"},  # 共同父目录不能代表具体安装
+        {"InstallPath": str(official.parent), "Channel": "1_0"},
+        {"InstallLocation": str(launcher.parent), "Channel": "1_6"},
+    ]
+    monkeypatch.setattr("src.core.game_locator._launcher_entries", lambda: entries)
+    # 清单即便存在也不可作为渠道来源，路径定位只需要文件元数据。
+    (other.parent / "manifest.xml").write_text("<PackageName>other</PackageName>", encoding="utf-8")
+    with patch.object(Path, "open", side_effect=AssertionError("不应读取游戏文件")):
+        info = read_game_channel_info(game_exe)
+        assert info["channel"] == "1"
+        assert info["sub_channel"] == "6"
+        assert info["package_name"] == DEFAULT_GOOGLE_PLAY_PACKAGE
+        assert is_google_play_channel(game_exe)
+        assert not is_google_play_channel(official_exe)
+        assert read_game_channel_info(other) == {}
+        assert get_google_play_launch_uri(game_exe, require_registered=False) == DEFAULT_GOOGLE_PLAY_URI
+
+
+def test_launch_target_never_forwards_an_unrelated_protocol(tmp_path):
+    _, game_exe = _create_fake_install(tmp_path)
+    assert resolve_launch_target("google_play", game_exe=game_exe, custom_uri="file:///other.exe") == (
+        "google_play", None,
     )
-    (game_dir / "manifest.xml").write_text(
-        f"<Manifest><PackageName>{DEFAULT_GOOGLE_PLAY_PACKAGE}</PackageName></Manifest>",
-        encoding="utf-8",
-    )
-
-    info = read_game_channel_info(game_exe)
-    assert info["channel"] == "1"
-    assert info["sub_channel"] == "6"
-    assert info["cps"] == "planetpcgoogle"
-    assert info["package_name"] == DEFAULT_GOOGLE_PLAY_PACKAGE
-    assert is_google_play_channel(game_exe) is True
-    assert get_google_play_launch_uri(game_exe, require_registered=False) == DEFAULT_GOOGLE_PLAY_URI
-
-    # 独立官方渠道不应被误判为 Google Play 渠道
-    _, official_exe = _create_fake_install(tmp_path / "official")
-    (official_exe.parent / "config.ini").write_text(
-        "[General]\nchannel=1\nsub_channel=0\ncps=hoyoverse_pc\n",
-        encoding="utf-8",
-    )
-    assert is_google_play_channel(official_exe) is False
 
 
-def test_normalize_and_resolve_launch_target(tmp_path: Path):
+def test_normalize_and_resolve_launch_target(tmp_path: Path, monkeypatch):
     assert normalize_launch_mode("自动识别") == "auto"
     assert normalize_launch_mode("Google Play 启动器") == "google_play"
     assert normalize_launch_mode("官方启动器") == "launcher"
@@ -113,10 +114,9 @@ def test_normalize_and_resolve_launch_target(tmp_path: Path):
     assert normalize_launch_mode("unknown") == "auto"
 
     launcher_exe, gp_game = _create_fake_install(tmp_path / "gp_auto")
-    (gp_game.parent / "config.ini").write_text(
-        "[General]\nchannel=1\nsub_channel=6\ncps=planetpcgoogle\n",
-        encoding="utf-8",
-    )
+    monkeypatch.setattr("src.core.game_locator._launcher_entries", lambda: [
+        {"Channel": "1_6", "InstallLocation": str(launcher_exe.parent)},
+    ])
     with patch("src.core.game_locator.is_protocol_registered", return_value=True):
         assert resolve_launch_target("自动识别", game_exe=gp_game) == ("google_play", DEFAULT_GOOGLE_PLAY_URI)
         custom = "googleplaygames://launch/?pid=2&id=com.example.Custom"

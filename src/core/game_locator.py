@@ -7,7 +7,7 @@
 4. Windows 卸载注册表与 HoYoPlay / PetitPlanet Launcher 注册表项
 5. ``%LOCALAPPDATA%\\PetitPlanet Launcher\\config.ini`` 启动器配置
 
-同时支持只读检测 Google Play Games on PC 渠道标记（``sub_channel=6`` / ``cps`` / ``manifest.xml``），
+通过同一安装目录的 Windows 卸载项识别 Google Play Games on PC 渠道标记，
 用于决定是否经 ``googleplaygames://`` 协议与官方启动器拉起游戏（不修改任何游戏文件）。
 """
 
@@ -16,8 +16,9 @@ from __future__ import annotations
 import codecs
 import configparser
 import os
+import re
 import struct
-import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 from pathlib import Path
 
 GAME_EXE_NAME = "PetitPlanet.exe"
@@ -167,10 +168,22 @@ def _find_from_registry() -> str | None:
         except OSError:
             continue
 
-    # 2. 扫描标准 Uninstall 表（兼容 64/32 位视图与 HKCU/HKLM）
+    for entry in _launcher_entries():
+        for field in _INSTALL_FIELDS:
+            if found := resolve_game_exe_from_path(entry[field]):
+                return found
+    return None
+
+
+_INSTALL_FIELDS = ("InstallPath", "InstallLocation", "LauncherPath", "DisplayIcon", "UninstallString")
+
+
+def _launcher_entries() -> Iterator[dict[str, str]]:
+    """只返回星布谷地的卸载记录，避免把其他 HoYoPlay 产品的渠道用于本游戏。"""
+    import winreg
+
     uninstall_key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
     views = (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY)
-    value_names = ("InstallPath", "InstallLocation", "LauncherPath", "DisplayIcon", "UninstallString")
     for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
         for view in views:
             try:
@@ -182,15 +195,14 @@ def _find_from_registry() -> str | None:
                                 display_name = _read_registry_str(subkey, "DisplayName", winreg)
                                 if not _is_petit_planet_registry_entry(subkey_name, display_name):
                                     continue
-                                for field in value_names:
-                                    raw = _read_registry_str(subkey, field, winreg)
-                                    if found := resolve_game_exe_from_path(raw):
-                                        return found
+                                yield {
+                                    field: _read_registry_str(subkey, field, winreg)
+                                    for field in (*_INSTALL_FIELDS, "Channel")
+                                }
                         except OSError:
                             continue
             except OSError:
                 continue
-    return None
 
 
 def _find_from_launcher_ini(local_app_data: Path | None = None) -> str | None:
@@ -249,49 +261,33 @@ def find_launcher_exe(game_exe: str | os.PathLike[str] | None = None) -> str | N
 
 
 def read_game_channel_info(game_exe: str | os.PathLike[str] | None = None) -> dict[str, str]:
-    """只读提取游戏目录的发行渠道信息（``channel`` / ``sub_channel`` / ``cps`` / ``package_name``）。"""
+    """仅采信能定位到同一客户端的启动器注册表记录，不读取游戏目录内的文件内容。"""
     resolved = resolve_game_exe_from_path(game_exe) if game_exe else calculate_pc_exe_path(None)
     if not resolved:
         return {}
-    game_dir = Path(resolved).parent
-    info: dict[str, str] = {}
-
-    cfg_path = game_dir / "config.ini"
-    if cfg_path.is_file():
-        parser = configparser.ConfigParser(interpolation=None)
-        try:
-            parser.read(cfg_path, encoding="utf-8-sig")
-            if parser.has_section("General"):
-                for key in ("channel", "sub_channel", "cps"):
-                    val = parser.get("General", key, fallback="").strip()
-                    if val:
-                        info[key] = val
-        except (OSError, configparser.Error):
-            pass
-
-    manifest_path = game_dir / "manifest.xml"
-    if manifest_path.is_file():
-        try:
-            root = ET.parse(manifest_path).getroot()
-            pkg_elem = root.find(".//PackageName")
-            if pkg_elem is not None and pkg_elem.text and pkg_elem.text.strip():
-                info["package_name"] = pkg_elem.text.strip()
-        except (OSError, ET.ParseError):
-            pass
-
-    return info
+    for entry in _launcher_entries():
+        channel = re.fullmatch(r"(\d+)_(\d+)", entry["Channel"].strip())
+        if not channel:
+            continue
+        for field in ("InstallPath", "InstallLocation", "LauncherPath"):
+            if not (raw := entry.get(field)):
+                continue
+            path = Path(_clean_path_text(raw))
+            root = path.parent if path.suffix.casefold() == ".exe" else path
+            if not root.is_absolute() or Path(resolved) not in (
+                root.resolve() / relative for relative in _RELATIVE_GAME_CANDIDATES
+            ):
+                continue
+            info = {"channel": channel[1], "sub_channel": channel[2]}
+            if channel[2] == "6":
+                info["package_name"] = DEFAULT_GOOGLE_PLAY_PACKAGE
+            return info
+    return {}
 
 
 def is_google_play_channel(game_exe: str | os.PathLike[str] | None = None) -> bool:
     """判断本机安装的游戏客户端是否属于 Google Play Games on PC 渠道。"""
-    info = read_game_channel_info(game_exe)
-    if not info:
-        return False
-    return (
-        info.get("sub_channel") == "6"
-        or "google" in info.get("cps", "").casefold()
-        or bool(info.get("package_name"))
-    )
+    return read_game_channel_info(game_exe).get("sub_channel") == "6"
 
 
 def is_protocol_registered(scheme: str = "googleplaygames") -> bool:
@@ -327,9 +323,7 @@ def get_google_play_launch_uri(
     """构造 Google Play Games on PC 的合法启动协议 URL。"""
     if require_registered and not is_protocol_registered("googleplaygames"):
         return None
-    info = read_game_channel_info(game_exe)
-    package_name = info.get("package_name") or DEFAULT_GOOGLE_PLAY_PACKAGE
-    return GOOGLE_PLAY_URI_TEMPLATE.format(package=package_name)
+    return DEFAULT_GOOGLE_PLAY_URI
 
 
 def normalize_launch_mode(mode: str | None) -> str:
@@ -337,6 +331,13 @@ def normalize_launch_mode(mode: str | None) -> str:
     if not mode:
         return "auto"
     return _LAUNCH_MODE_ALIASES.get(str(mode).strip().casefold(), "auto")
+
+
+def _validated_google_play_uri(uri: str) -> str | None:
+    """自定义参数只交给 Google Play 的游戏启动协议。"""
+    if not uri:
+        return DEFAULT_GOOGLE_PLAY_URI
+    return uri if re.fullmatch(r"googleplaygames://launch/?\?[^\s#]+", uri, re.IGNORECASE) else None
 
 
 def resolve_launch_target(
@@ -354,20 +355,14 @@ def resolve_launch_target(
         return "direct", resolved_exe
 
     if normalized == "google_play":
-        uri = uri_override if "://" in uri_override else get_google_play_launch_uri(resolved_exe, require_registered=False)
-        if uri:
-            return "google_play", uri
-        return "launcher", find_launcher_exe(resolved_exe)
+        return "google_play", _validated_google_play_uri(uri_override)
 
     if normalized == "launcher":
         return "launcher", find_launcher_exe(resolved_exe)
 
     # auto：优先检测是否为 Google Play Games 渠道；否则优先走官方启动器；最后降级为直接启动
-    if is_google_play_channel(resolved_exe):
-        if uri_override and "://" in uri_override and is_protocol_registered(uri_override.split("://", 1)[0]):
-            return "google_play", uri_override
-        if gp_uri := get_google_play_launch_uri(resolved_exe, require_registered=True):
-            return "google_play", gp_uri
+    if resolved_exe and is_google_play_channel(resolved_exe) and is_protocol_registered("googleplaygames"):
+        return "google_play", _validated_google_play_uri(uri_override)
 
     if launcher_exe := find_launcher_exe(resolved_exe):
         return "launcher", launcher_exe

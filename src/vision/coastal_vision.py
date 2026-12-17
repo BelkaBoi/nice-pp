@@ -2641,19 +2641,65 @@ def detect_fish_shadows(
     return candidates
 
 
-def coastal_forward_progress(prev: np.ndarray, curr: np.ndarray, *, ocean_side: str) -> tuple[float, float]:
-    """返回岸景配准置信度与前向净位移，横向滑动不能充当前行证据。"""
-    x0, x1 = (700, 900) if ocean_side == "left" else (380, 580)
-    # 排除左侧任务文字、角色与右侧工具 HUD，避免固定 UI 或角色动画支配配准峰。
+def _forward_strip_bounds(ocean_side: str) -> tuple[int, int]:
+    """返回巡逻前向配准竖条的水平范围，避开任务文字、角色与工具 HUD。"""
+    return (700, 900) if ocean_side == "left" else (380, 580)
+
+
+def _strip_translation(
+    prev: np.ndarray,
+    curr: np.ndarray,
+    x0: int,
+    x1: int,
+) -> tuple[float, float, float] | None:
+    """对指定竖条做 Hanning 窗相位相关；无有效纹理时返回 `None`，不能伪装成零位移。"""
     before = cv2.cvtColor(prev[130:580, x0:x1], cv2.COLOR_BGR2GRAY).astype(np.float32)
     after = cv2.cvtColor(curr[130:580, x0:x1], cv2.COLOR_BGR2GRAY).astype(np.float32)
+    if before.size == 0 or after.size == 0:
+        return None
     if float(before.std()) < 1.0 or float(after.std()) < 1.0:
-        return 0.0, 0.0
+        return None
     before -= before.mean()
     after -= after.mean()
     window = cv2.createHanningWindow((before.shape[1], before.shape[0]), cv2.CV_32F)
-    (_dx, dy), response = cv2.phaseCorrelate(before, after, window)
-    return float(response), float(dy)
+    (dx, dy), response = cv2.phaseCorrelate(before, after, window)
+    return float(response), float(dy), float(dx)
+
+
+def coastal_forward_progress(prev: np.ndarray, curr: np.ndarray, *, ocean_side: str) -> tuple[float, float]:
+    """返回岸景配准置信度与前向净位移，横向滑动不能充当前行证据。"""
+    x0, x1 = _forward_strip_bounds(ocean_side)
+    result = _strip_translation(prev, curr, x0, x1)
+    if result is None:
+        return 0.0, 0.0
+    response, dy, _dx = result
+    return response, dy
+
+
+def coastal_forward_translation(
+    prev: np.ndarray,
+    curr: np.ndarray,
+    *,
+    ocean_side: str,
+) -> tuple[float, float, float, float]:
+    """返回 `(置信度, 纵向位移, 横向位移, 多窗纵向位移极差)`，用于低纹理下确认整体前行。
+
+    在干岸一侧取三个横向竖窗分别做相位相关：整体平移时三窗纵向位移几乎一致；残余转镜会让
+    纵向位移随横坐标线性变化（约 10° 即可产生数十像素极差），纯横滑则纵向位移接近零。
+    低纹理场景相位相关置信度天然很低，不能只看“纵向位移很大”；无纹理窗口不得用零值参与聚合。
+    """
+    x_positions = (700, 780, 840) if ocean_side == "left" else (390, 460, 520)
+    shifts = [shift for x in x_positions if (shift := _strip_translation(prev, curr, x, x + 60)) is not None]
+    if len(shifts) < 2:
+        return 0.0, 0.0, 0.0, 0.0
+    dys = sorted(sh[1] for sh in shifts)
+    dxs = sorted(sh[2] for sh in shifts)
+    return (
+        max(sh[0] for sh in shifts),
+        float(dys[len(dys) // 2]),
+        float(dxs[len(dxs) // 2]),
+        float(dys[-1] - dys[0]),
+    )
 
 
 def coastal_scene_motion(

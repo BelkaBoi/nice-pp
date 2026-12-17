@@ -59,7 +59,7 @@ class CoastalFishingTask(BasePPTask):
                 "Auto-Eat at Zero Hunger": "Presses Z to eat quick-slot food at 0 hunger or low stamina",
                 "Record Fish Species": "Records each catch's species, rarity, and Radiant status and syncs them to the Fishing Report",
                 "Patrol Speed Strategy": "Defaults to 2D distance-field contour tracking; slows on curves and sprints on straights",
-                "Use Map Return When Starting Away from Sea": "When enabled, tries to find the coastline automatically through the M map even when started inland",
+                "Use Map Return When Starting Away from Sea": "When enabled, finds the coast via the M map when started inland; in the Star Bazaar it leaves to the home planet first",
             }
         )
         self.config_type["Target Catches"] = {"type": "drop_down", "options": list(COASTAL_TARGET_OPTIONS.keys())}
@@ -83,8 +83,15 @@ class CoastalFishingTask(BasePPTask):
                     runtime.log("No valid game frame captured; Coastal Patrol Auto-Fishing stopped safely.")
                     return False
                 self.info_set("Strategy", str(self.config.get("Fish Shadow Target Strategy") or ""))
-                ok = CoastalFishingEngine().execute(runtime, params)
-                self.info_set("Status", "Completed" if ok else "Stopped")
+                engine = CoastalFishingEngine()
+                ok = engine.execute(runtime, params)
+                reason = getattr(engine, "last_stop_reason", "")
+                if ok:
+                    self.info_set("Status", "Completed")
+                elif reason:
+                    self.info_set("Status", f"Stopped: {reason}")
+                else:
+                    self.info_set("Status", "Stopped")
                 return ok
             finally:
                 runtime.release()

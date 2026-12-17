@@ -28,7 +28,7 @@ MAP_PORTRAITS_ROI = (30, 570, 1020, 125)
 MAP_PORTRAIT_Y = 628
 MAP_PORTRAIT_XS = (107, 211, 315, 418, 521, 625, 729, 833, 937)
 MAP_SELECTED_NAME_ROI = (990, 425, 270, 75)
-# 带亲密度/每日互动面板时名字整体上移，原 ROI 只覆盖按钮文字，需要一份上扩回退区。
+# 带亲密度/每日互动面板时名字整体上移（实测云果名字在 y≈345），原 ROI 只覆盖按钮文字，需要一份上扩的回退区
 MAP_SELECTED_NAME_FALLBACK_ROI = (980, 250, 295, 300)
 MAP_TRACK_BTN_ROI = (990, 485, 270, 90)
 MAP_TRACK_BTN_FALLBACK = (1135, 527)
@@ -277,7 +277,11 @@ def _hit_xy(hit: object) -> tuple[int, int] | None:
 
 
 def _selected_name_matches(runtime: Any, frame: np.ndarray | None, target_name: str) -> bool:
-    """先查原名字 ROI，未命中再查上扩回退区，兼容不同高度的社交信息面板。"""
+    """判断右侧信息面板是否已选中目标友邻。
+
+    社交信息面板的高度随亲密度/每日互动项变化，名字会整体上移或下移；
+    先查原 ROI 保证既有布局不变，未命中再查上扩的回退区。
+    """
     if frame is None:
         return False
     keywords = _target_keywords(target_name)

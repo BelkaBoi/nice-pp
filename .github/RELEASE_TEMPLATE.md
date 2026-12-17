@@ -20,7 +20,7 @@
 - 未验证范围：<未覆盖的任务、渠道或运行模式>
 - 已知问题：<具体问题与可用的临时处理方式>
 
-普通桌面模式的连续按键、视角与 Alt 点击存在临时借焦；有隔离需求时请参阅 [ChildSession 指南](../docs/background-and-child-session.md)。历史验收见[阶段记录](../docs/records/README.md)，不替代本版验证。
+普通桌面默认后台执行；原始快捷键、3D 长按与相对视角按需置前并还焦，明确前台任务全程保持游戏前台。有完全隔离需求时请参阅 [ChildSession 指南](../docs/background-and-child-session.md)。历史验收见[阶段记录](../docs/records/README.md)，不替代本版验证。
 
 <!-- 粘贴到 GitHub Release 编辑器时，将相对文档链接改为实际发布标签下的绝对链接。 -->
 

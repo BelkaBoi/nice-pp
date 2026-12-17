@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
 
 from src.tasks.AutoCookTask import AutoCookResult, AutoCookTask, run_auto_cook_loop
 from src.tasks.AutoDialogTask import AutoDialogTask
@@ -46,8 +47,9 @@ class _DummyRuntime:
     def press_key(self, key: str, *, post_delay: float = 0.0, **kwargs) -> None:
         self.keys.append(key)
 
-    def input_text(self, text: str) -> None:
+    def input_text(self, text: str) -> bool:
         self.typed_texts.append(text)
+        return True
 
     def sleep(self, seconds: float) -> None:
         return None
@@ -291,9 +293,11 @@ def test_world_return_never_sends_input_after_stop():
     assert not rt.keys
 
 
-def test_redeem_codes_uses_input_text_in_child_session_without_touching_clipboard(tmp_path):
-    """宿主控 ChildSession 模式下兑换码必须走 input_text，严禁读写宿主机剪贴板。"""
+@pytest.mark.parametrize("mode", ["child_session_host", "child_session_internal", "desktop_background"])
+def test_redeem_codes_uses_input_text_without_touching_clipboard(mode):
+    """三种模式都将兑换码交给当前输入后端。"""
     rt = _DummyRuntime(is_child_session=True)
+    rt.task.runtime_mode = mode
     hit = SimpleNamespace(text="兑换成功，奖励已发至飞件箱", box=(500, 300, 200, 40))
 
     def _find_text(target, roi=None, frame=None, exact=False):
@@ -305,20 +309,135 @@ def test_redeem_codes_uses_input_text_in_child_session_without_touching_clipboar
 
     rt._find_text_handler = _find_text
     rt._ocr_handler = lambda roi, frame: [hit]
+    rt._click_text_handler = lambda *args: hit
 
     with (
         patch("src.tasks.ClaimTasks._finish_phone_subpage", return_value=True),
         patch("src.tasks.ClaimTasks._wait_redeem_submit_ready", return_value=True),
-        patch("src.tasks.ClaimTasks._set_clipboard_text") as mock_set_clip,
         patch("src.tasks.ClaimTasks.load_done_redeem_codes", return_value=set()),
         patch("src.tasks.ClaimTasks.mark_redeem_code_done") as mock_mark_done,
     ):
         ok = run_redeem_codes(rt, use_builtin=False, custom_codes_raw="PETITTEST2026")
 
     assert ok is True
-    assert mock_set_clip.call_count == 0
     assert rt.typed_texts == ["PETITTEST2026"]
     mock_mark_done.assert_called_once_with("PETITTEST2026")
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+def test_redeem_codes_does_not_submit_failed_input_or_during_cooldown(delivered):
+    from src.tasks.ClaimTasks import REDEEM_SUBMIT_ROI
+
+    rt = _DummyRuntime(is_child_session=True)
+    rt._find_text_handler = lambda target, roi, *_: object() if roi == REDEEM_MODAL_TITLE_ROI else None
+    rt.input_text = MagicMock(return_value=delivered)
+    rt.click_text = MagicMock(return_value=object())
+    with (
+        patch("src.tasks.ClaimTasks._finish_phone_subpage", return_value=True),
+        patch("src.tasks.ClaimTasks._wait_redeem_submit_ready", return_value=False) as wait,
+        patch("src.tasks.ClaimTasks.load_done_redeem_codes", return_value=set()),
+        patch("src.tasks.ClaimTasks.mark_redeem_code_done") as mark,
+        patch("src.tasks.ClaimTasks._has_redeem_inline_error", return_value=True),
+    ):
+        assert not run_redeem_codes(rt, use_builtin=False, custom_codes_raw="TEST")
+    assert wait.call_count == int(delivered)
+    assert not any(c.kwargs["roi"] == REDEEM_SUBMIT_ROI for c in rt.click_text.call_args_list)
+    mark.assert_not_called()
+
+
+def test_redeem_transient_error_does_not_count_as_success_or_continue():
+    rt = _DummyRuntime(is_child_session=True)
+    rt._find_text_handler = lambda *args: object()
+    rt._click_text_handler = lambda *args: object()
+    rt._ocr_handler = lambda *args: [SimpleNamespace(text="兑换未成功，请稍后再试")]
+    with (
+        patch("src.tasks.ClaimTasks._finish_phone_subpage", return_value=True),
+        patch("src.tasks.ClaimTasks._wait_redeem_submit_ready", return_value=True),
+        patch("src.tasks.ClaimTasks.load_done_redeem_codes", return_value=set()),
+        patch("src.tasks.ClaimTasks.mark_redeem_code_done") as mark,
+    ):
+        assert not run_redeem_codes(rt, use_builtin=False, custom_codes_raw="FIRST,SECOND")
+    assert rt.typed_texts == ["FIRST"]
+    mark.assert_not_called()
+    assert "succeeded 0" in rt.logs[-1]
+
+
+def test_wait_redeem_submit_ready_accepts_traditional_ocr_label():
+    """兑换按钮被 OCR 读成繁体「兌换」时须立即就绪，不再白等 7.5 秒超时。"""
+    from src.tasks.ClaimTasks import _wait_redeem_submit_ready
+
+    rt = _DummyRuntime()
+    hit = SimpleNamespace(text="兌换", box=(520, 410, 120, 42))
+    rt._ocr_handler = lambda roi, frame: [hit]
+    with (
+        patch("src.tasks.ClaimTasks._safe_capture", return_value=rt.frame),
+        patch("src.tasks.ClaimTasks.task_time.monotonic", side_effect=[0.0, 8.0, 8.0]) as mock_clock,
+    ):
+        assert _wait_redeem_submit_ready(rt, timeout=7.5) is True
+    assert mock_clock.call_count == 1
+
+
+def test_wait_redeem_submit_ready_rejects_cooldown_label():
+    """按钮处于「兑换(5s)」冷却时不能判定就绪。"""
+    from src.tasks.ClaimTasks import _wait_redeem_submit_ready
+
+    rt = _DummyRuntime()
+    hit = SimpleNamespace(text="兑换(5s)", box=(520, 410, 120, 42))
+    rt._ocr_handler = lambda roi, frame: [hit]
+    with (
+        patch("src.tasks.ClaimTasks._safe_capture", return_value=rt.frame),
+        patch("src.tasks.ClaimTasks.task_time.monotonic", side_effect=[0.0, 8.0, 8.0]),
+    ):
+        assert _wait_redeem_submit_ready(rt, timeout=7.5) is False
+
+
+def test_redeem_codes_force_retry_resubmits_done_codes():
+    """强制重试选项必须忽略本地已兑换记录，重新提交自定义码。"""
+    rt = _DummyRuntime(is_child_session=True)
+    hit = SimpleNamespace(text="兑换码已被使用", box=(500, 300, 200, 40))
+
+    def _find_text(target, roi=None, frame=None, exact=False):
+        if roi == REDEEM_MODAL_TITLE_ROI:
+            return hit
+        if isinstance(target, tuple) and "兑换提示" in target:
+            return hit
+        return None
+
+    rt._find_text_handler = _find_text
+    rt._ocr_handler = lambda roi, frame: [hit]
+    rt._click_text_handler = lambda *args: hit
+
+    with (
+        patch("src.tasks.ClaimTasks._finish_phone_subpage", return_value=True),
+        patch("src.tasks.ClaimTasks._wait_redeem_submit_ready", return_value=True),
+        patch("src.tasks.ClaimTasks.load_done_redeem_codes", return_value={"PTPL1204", "PTPL1204COZY"}),
+        patch("src.tasks.ClaimTasks.mark_redeem_code_done") as mock_mark_done,
+    ):
+        ok = run_redeem_codes(
+            rt,
+            use_builtin=False,
+            custom_codes_raw="PTPL1204\nPTPL1204COZY",
+            force_retry=True,
+        )
+
+    assert ok is True
+    assert rt.typed_texts == ["PTPL1204", "PTPL1204COZY"]
+    assert mock_mark_done.call_count == 2
+
+
+@pytest.mark.parametrize("reply", [None, {"exists": True}])
+def test_close_child_session_requires_observed_exit(reply):
+    task = CloseGameTask.__new__(CloseGameTask)
+    task.log_info = MagicMock()
+    task.info_set = MagicMock()
+    task.loop = lambda **kwargs: iter([None])
+    client = MagicMock()
+    client.try_call.side_effect = [
+        {"ok": True}, {"exists": True, "title": "Petit Planet"}, {"closed": 1}, reply,
+    ]
+    manager = SimpleNamespace(child_session_client=lambda: client)
+    assert task._close_child_session_game(manager, graceful_wait=2) is False
+    assert client.try_call.call_args_list[2].kwargs["title_contains"] == "Petit Planet"
 
 
 def test_close_game_child_session_calls_agent_close_windows():
@@ -332,51 +451,122 @@ def test_close_game_child_session_calls_agent_close_windows():
     client = MagicMock()
     client.try_call.side_effect = [
         {"ok": True},  # ping
-        {"exists": True},  # window_info before close
+        {"exists": True, "title": "PetitPlanet"},  # window_info before close
         {"closed": 1},  # close_windows
         {"exists": False},  # window_info after close
     ]
-    dm = MagicMock()
-    dm.uses_child_session.return_value = True
-    dm.child_session_client.return_value = client
-    task._device_manager = lambda: dm
+    dm = SimpleNamespace(uses_child_session=lambda: True, child_session_client=lambda: client)
+    task._executor = SimpleNamespace(device_manager=dm)
 
     assert task.run() is True
     called_cmds = [call.args[0] for call in client.try_call.call_args_list]
     assert "close_windows" in called_cmds
 
 
-def test_close_game_desktop_refuses_non_target_window():
-    """桌面模式下若句柄类名或标题不是《星布谷地》，必须安全拒绝关闭，绝不发 WM_CLOSE。"""
+def _desktop_close_task():
     task = CloseGameTask.__new__(CloseGameTask)
-    task.config = {"Close Method": "Graceful close, force kill on timeout (Recommended)", "Graceful Wait (sec)": 2}
+    task.config = {"Close Method": "Graceful close only", "Graceful Wait (sec)": 2}
     task.log_info = MagicMock()
     task.info_set = MagicMock()
-    task._device_manager = lambda: SimpleNamespace(uses_child_session=lambda: False)
-    task._hwnd_adapter = lambda: SimpleNamespace(hwnd=12345)
+    task.loop = lambda **kwargs: iter([None])
+    task._executor = SimpleNamespace(device_manager=SimpleNamespace(hwnd_window=SimpleNamespace(hwnd=12345)))
+    return task
 
-    fake_user32 = MagicMock()
-    fake_user32.IsWindow.return_value = 1
 
-    def _get_class(hwnd, buf, n):
-        buf.value = "Notepad"
-        return len("Notepad")
+def test_daily_mail_does_not_treat_unknown_or_keep_as_delete():
+    from src.tasks.DailyTask import DailyTask
 
-    def _get_title_len(hwnd):
-        return len("无标题 - 记事本")
+    task = DailyTask.__new__(DailyTask)
+    task._runtime = object()
+    with patch("src.tasks.DailyTask.run_claim_mail") as claim:
+        for value, expected in (("Keep read mail (Recommended)", False), ("false", False), (True, True)):
+            task.config = {"Delete Read Mail After Claiming": value}
+            task.claim_mail()
+            claim.assert_called_with(task._runtime, delete_read=expected)
 
-    def _get_title(hwnd, buf, n):
-        buf.value = "无标题 - 记事本"
-        return len("无标题 - 记事本")
 
-    fake_user32.GetClassNameW.side_effect = _get_class
-    fake_user32.GetWindowTextLengthW.side_effect = _get_title_len
-    fake_user32.GetWindowTextW.side_effect = _get_title
-    fake_kernel32 = MagicMock()
+def test_mail_never_clicks_delete_by_coordinates_when_label_missing():
+    from src.tasks.ClaimTasks import run_claim_mail
 
-    with patch("src.tasks.CloseGameTask.ctypes.WinDLL", side_effect=[fake_user32, fake_kernel32]):
+    runtime = MagicMock(stopped=False)
+    runtime.capture.return_value = np.ones((720, 1280, 3), dtype=np.uint8)
+    runtime.click_text.side_effect = (
+        lambda text, **kwargs: None if text == ("删除已读", "Delete Read") else object()
+    )
+    with (
+        patch("src.tasks.ClaimTasks.dismiss_reward_popup"),
+        patch("src.tasks.ClaimTasks._finish_phone_subpage", return_value=True),
+        patch("src.tasks.ClaimTasks._load_bgr"),
+    ):
+        run_claim_mail(runtime, delete_read=True)
+    runtime.click.assert_not_called()
+    assert not any(call.args[0] == ("确认", "确定", "Confirm", "OK") for call in runtime.click_text.call_args_list)
+
+
+@pytest.mark.parametrize("prompt", ["确认购买？", "是否删除未读飞件？", "", "删除已读和未读飞件？"])
+def test_mail_stops_before_ambiguous_confirmation(prompt):
+    from ok import TaskDisabledException
+
+    from src.tasks.ClaimTasks import run_claim_mail
+
+    runtime = MagicMock(stopped=False)
+    runtime.capture.return_value = np.ones((720, 1280, 3), dtype=np.uint8)
+    runtime.ocr.return_value = [SimpleNamespace(text=prompt)]
+    with (
+        patch("src.tasks.ClaimTasks.dismiss_reward_popup"),
+        patch("src.tasks.ClaimTasks._load_bgr"),
+        pytest.raises(TaskDisabledException),
+    ):
+        run_claim_mail(runtime, delete_read=True)
+    assert not any(call.args[0] == ("确认", "确定") for call in runtime.click_text.call_args_list)
+
+
+@pytest.mark.parametrize("window_class,title,name,pid", [
+    ("Notepad", "PetitPlanet", "PetitPlanet.exe", 10),
+    ("UnityWndClass", "其他游戏", "PetitPlanet.exe", 10),
+    ("UnityWndClass", "PetitPlanet", "other.exe", 10),
+    ("UnityWndClass", "PetitPlanet", "PetitPlanet.exe", 11),
+])
+def test_close_game_desktop_refuses_non_target_window(window_class, title, name, pid):
+    """窗口、进程或二次获取的 PID 不匹配时绝不发送 WM_CLOSE。"""
+    with (
+        patch("src.interaction.game_window.win32gui") as gui,
+        patch("src.interaction.game_window.win32process.GetWindowThreadProcessId") as owner,
+        patch("src.interaction.game_window.psutil.Process") as process,
+        patch("src.interaction.game_window.post_window_message") as post,
+    ):
+        gui.IsWindow.return_value = True
+        gui.GetClassName.return_value = window_class
+        gui.GetWindowText.return_value = title
+        process.return_value.name.return_value = name
+        owner.side_effect = [(1, 10), (1, pid)]
+        assert _desktop_close_task().run() is False
+        post.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", [None, "Graceful close only", "Unknown mode"])
+def test_close_game_timeout_does_not_force_by_default(mode):
+    task = _desktop_close_task()
+    if mode:
+        task.config["Close Method"] = mode
+    with patch("src.tasks.CloseGameTask.request_game_close") as request:
+        request.return_value.is_running.return_value = True
         assert task.run() is False
-    assert fake_user32.PostMessageW.call_count == 0
+        request.return_value.terminate.assert_not_called()
+
+
+@pytest.mark.parametrize("exited", [True, False])
+def test_close_game_migrates_legacy_force_and_verifies_original_process(exited):
+    task = _desktop_close_task()
+    task.config["Close Method"] = "Graceful close, force kill on timeout (Recommended)"
+    task.post_init()
+    assert task.config["Close Method"] == "Graceful close, force kill on timeout"
+    with patch("src.tasks.CloseGameTask.request_game_close") as request:
+        process = request.return_value
+        process.is_running.return_value = True
+        process.terminate.side_effect = lambda: setattr(process.is_running, "return_value", not exited)
+        assert task.run() is exited
+        process.terminate.assert_called_once_with()
 
 
 def test_resident_assist_metadata_and_auto_dialog_yield():

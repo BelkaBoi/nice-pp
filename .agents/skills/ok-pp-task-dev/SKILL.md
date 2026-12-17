@@ -24,7 +24,7 @@ description: 开发、修改、注册或实机验证 ok-pp（《星布谷地》P
 - **UI 点击 / 滚轮 / 拖拽**：直接调用 `self.click_box(...)`、`self.click_relative(...)`、`self.scroll(...)`、`self.swipe(...)`；多步连续 UI 点击使用 `self.operate(lambda: ...)` 减少借光标次数（在 ChildSession / Pynput 模式下自动退化为直接执行，无额外开销）。
 - **键盘与快捷键**：通过 `self.press("手机", restore_focus=True)` 等方法调用。
   - ChildSession 宿主模式 / ChildSession 内部模式：自动发往子会话独立输入队列，零宿主干扰。
-  - 非 ChildSession 模式：默认礼让用户空闲后发送极短焦脉冲扫描码并自动切回原窗口；仅确认支持 `WM_KEYDOWN` 的 UI 场景显式传 `foreground=False`。
+  - 非 ChildSession 模式：默认由 `PPInteraction` 按动作能力分流，UI 按键走后台消息，Unity 原始快捷键自动置前并还焦；确认支持 `WM_KEYDOWN` 的场景可显式传 `foreground=False`。
 - **3D 视角转向**：使用 `self.move_mouse_relative(dx, dy)`，由 `BasePPTask` 自动路由到 `PPInteraction.move_mouse_relative`、`ChildSessionInteraction.move_relative` 或前台相对位移。
 - **禁止直接读写 `hwnd` 做 Win32 动作**：ChildSession 宿主模式下 `self.hwnd.hwnd == 0` 且 `self.hwnd.is_child_session == True`，任何需要检查窗口存活性或置前的操作必须通过 `self.hwnd` 抽象或 `self.ensure_foreground()` 完成。
 

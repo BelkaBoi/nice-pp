@@ -1,8 +1,8 @@
-# 1. 完全后台运行与 ChildSession 架构指南
+# 1. 普通桌面焦点与 ChildSession 隔离指南
 
-《星布谷地》（`PetitPlanet.exe`）基于 **Unity 2022.3 (IL2CPP) + MHYSDKInputSystem + HoYoKProtect** 构建。其 UI 事件（`EventSystem` / `ScrollRect`）在后台读取实时光标位置，而 3D 移动与部分快捷键依赖 Raw Input / 硬件扫描码。
+普通桌面适合后台观察和间歇操作。如果需要在自动寻路或长时间移动时继续使用其他应用，优先选择子会话。普通桌面的游戏窗口可以被遮挡，请勿最小化。
 
-为在不同 Windows 版本与用户偏好下均提供可靠的后台能力，`ok-pp` 构建了 **三模式统一后台架构**。
+「快捷辅助」顶部显示运行模式与连接状态。连接表示已找到设备和窗口。诊断时先看画面是否持续刷新，再看输入后目标 UI 是否变化。切换捕获方式前先停止正在运行的任务。
 
 ## 1.1 三种后台运行模式对比
 
@@ -12,8 +12,10 @@
 | **启用方式** | 在 `ok-pp` GUI 启用 Child Session 并选择 `ChildSession` 捕获方式 | 自动识别，无需手工配置 | 默认自动生效（`WGC` + `PPInteraction`） |
 | **抓图后端** | `ChildSessionCaptureMethod`（子会话内 WGC → localhost TCP） | 本会话 `WGC`（回退 `BitBlt_RenderFull`） | 本会话 `WGC`（回退 `BitBlt_RenderFull`） |
 | **交互后端** | `ChildSessionInteraction`（转发至子会话提权 Agent 的 `pynput`） | `PynputInteraction(keep_on_top=True)` | `PPInteraction`（定制后台交互层） |
-| **后台能力** | **100% 完全隔离后台**：点击、拖拽、滚轮、键盘、3D 视角全部在子会话独立队列运行 | **100% 完全隔离后台**：与主桌面会话彻底隔离，自动维持游戏置顶 | UI 与鼠标长按使用后台消息；原始键盘和视角礼让借焦，结束后归还 |
-| **主桌面干扰** | 零干扰 | 零干扰 | 原始输入期间有临时前台切换；UI 借光标保留物理位移回放 |
+| **后台能力** | 代理在子会话内完成点击、键盘和视角操作 | 当前会话内输入，按需维持游戏前台 | UI 与鼠标长按优先使用窗口消息，快捷键、相对视角和必要 Alt 步骤按需置前 |
+| **宿主输入** | 代理掉线时停止远程输入 | 不创建第二层会话 | 动作可能切换前台或短暂借用光标，自动寻路使用任务级前台范围 |
+
+模式由 `src/runtime/mode.py` 统一判定。先识别脚本是否已在子会话中，再检查远程窗口、代理交互和已选捕获方式。宿主选中远程设备后，即使连接尚未建立或本地旧窗口仍有效，也不得向宿主发送新的游戏操作。
 
 ## 1.2 模式 A：宿主控 ChildSession（ok-script 原生能力）
 
@@ -32,30 +34,29 @@
 当用户通过 `ok-manager` 或自定义子会话环境直接把 `ok-pp` 启动在 ChildSession 内部时：
 
 1. `ok-script` 的 `DeviceManager` 在初始化阶段调用 `ok.child_session.win_api.in_child_session()`。
-2. 检测到已处于子会话内时，自动禁用嵌套 `child_session` 选项，并将当前运行的捕获与交互临时覆盖为 `WGC` + `PynputInteraction(keep_on_top=True)`。
+2. 检测到已处于子会话内时，框架禁用嵌套 `child_session` 选项，并临时选用 `WGC` 与项目在该会话内声明的 `PynputInteraction(keep_on_top=True)`。`ok-script 3.0.26` 需要应用显式声明 Pynput 才会选择它。
 3. 临时覆盖**不会修改**用户主桌面保存的 `configs/devices.json`。
-4. `BasePPTask` 自动感知 `runtime_mode == "child_session_internal"`。项目兼容层给当前 `PynputInteraction` 补齐 `move_relative`，在进程所在子会话发送标准 `SendInput` 相对位移；宿主转发的 `AgentError` 直接传给任务，禁止把未执行的输入报告为成功。该适配在任务初始化时也会安装，覆盖 CLI 运行入口。宿主侧代理发现指向项目的 `src/core/child_session_agent.py`，通过原有提权辅助链进入子会话，再给代理输入安装同一相对位移实现；代理重启继续使用项目入口。`pynput.move()` 最终调用 `SetCursorPos`，不能作为 Unity 相对输入的替代。
+4. `BasePPTask` 自动感知 `runtime_mode == "child_session_internal"`。项目兼容层给当前 `PynputInteraction` 补齐 `move_relative`，在进程所在子会话发送标准 `SendInput` 相对位移；宿主转发的 `AgentError` 直接传给任务，禁止把未执行的输入报告为成功。直接运行 CLI 时，由应用初始化回调安装适配。宿主侧代理发现指向项目的 `src/core/child_session_agent.py`，通过原有提权辅助链进入子会话，再给代理输入安装同一相对位移实现；代理重启继续使用项目入口。`pynput.move()` 最终调用 `SetCursorPos`，不能作为 Unity 相对输入的替代。
 
-## 1.4 模式 C：非 ChildSession 普通桌面无感后台（`PPInteraction`）
+## 1.4 模式 C：普通桌面后台识别与按需置前（`PPInteraction`）
 
-普通桌面的目标是尽量减少桌面干扰，核心机制位于 `src/interaction/`。后台截图、UI 消息和鼠标长按不要求游戏前台；原始键盘与相对视角使用礼让借焦机制，输入完成后归还焦点和光标。该模式包含瞬时前台切换，连续移动期间需保持输入焦点，不等同于 ChildSession 会话隔离。
+普通桌面的目标是默认不打扰用户。`ok-script 3.0.26` 在首帧前调用交互层 `on_run()`；`BasePPTask.requires_foreground_input` 只对全程依赖真实输入的任务开启前台范围。任务启动、截图、识别、等待和状态查询不主动置前，也不再按用户忙闲、键鼠空闲或应用优先级排队。
 
-1. **后台抓图**：默认 `WGC`（回退 `BitBlt_RenderFull`），游戏窗口被其他窗口完全遮挡时仍可稳定截满 16:9 画面（注意：Windows 系统限制**最小化窗口无法渲染新帧**，请保持窗口处于非最小化的普通/被遮挡状态）。
-2. **用户活动礼让（User-Activity Yielding）**：
-   - 借光标前检测用户是否正按住鼠标按键或正在快速滑行鼠标；若有，在有界预算内短暂礼让等待松手/停顿，避免打断拖拽或误点。
-   - 原始输入前短暂礼让用户输入间隙，再借焦执行；任务不要求用户手动切回游戏。采帧、睡眠和后台鼠标长按不会因失焦冻结。暂停、停止与异常清理仍释放本任务持有的输入，并归还原始键盘的焦点租约。
-3. **带租约保护与物理位移累积回放的鼠标守卫（`MouseInputBlocker`）**：
+1. **后台抓图**：默认 `WGC`（回退 `BitBlt_RenderFull`），遮挡时可继续捕获。最小化可能停止提交新帧。
+2. **动作分流**：UI 点击、滚轮、拖拽、文本与可后台收线的鼠标动作保持窗口消息通道；已确认依赖 Unity Raw Input 的快捷键、3D 长按移动、相对视角与 Alt HUD 必要步骤直接申请真实前台。`foreground=False` 保持纯后台语义；`foreground=True` 明确请求前台；未指定时由 `PPInteraction` 按动作能力和当前任务标记选择。后台消息已入队但未产生业务效果时，只能由业务依据画面或 UI 信号决定是否重试，禁止仅凭 `PostMessage` 返回值重发。
+3. **前台核对与清理**：置前前记录原窗口与光标，置前后核对目标 HWND 未变化且确为系统前台；失败或窗口失效时停止新输入。长按键鼠按原通道配对释放，最后一个原始键释放后归还焦点；Alt 组合先抬起修饰键再归还；相对视角正常与异常路径均归还。用户已自行切走时保留新选择。明确前台任务在整个任务范围内不来回切窗，退出点统一释放输入并按需还焦。
+4. **带租约保护与物理位移累积回放的鼠标守卫（`MouseInputBlocker`）**：
    - 安装 `WH_MOUSE_LL` 低级钩子拦截借光标期间的物理鼠标抖动，放行脚本自身注入事件与拦截前已按下的按键抬起（防卡键）。
    - **租约安全阀（Lease Timeout）**：单次借光标租约超时后钩子自动解除拦截，杜绝异常情况下锁死物理鼠标。
    - **物理位移累积回放（Movement-Replay Restore）**：钩子在拦截物理 `WM_MOUSEMOVE` 时累计用户的手部相对位移 `(accum_dx, accum_dy)`，借光标结束时把光标原子还原到 `clamp_virtual_screen(saved + delta)`，消除鼠标回弹卡顿感。
-4. **工作区安全边界检查**：
+5. **工作区安全边界检查**：
    - 通过 `MonitorFromWindow` + `GetMonitorInfoW`（Per-Monitor DPI V2 物理像素坐标系）计算排除任务栏与屏外区域的可点击工作区边界，避免后台借光标意外触碰系统任务栏或副屏边缘。
-5. **键盘双通道**：
-   - **原始输入通道（`foreground=True` 或默认偏好）**：礼让空闲后激活游戏，等待其重新绑定输入，再发送扫描码。最后一个原始键释放后归还原窗口和光标，失败及清理路径也归还。抬键按实际按下通道配对；用户中途主动切窗时保留其新选择。`restore_focus` 保留接口兼容，默认原始输入也会在结束后归还。
-   - **纯后台原子突发通道（`foreground=False`）**：连续投递 `WM_ACTIVATE + WM_SETFOCUS + WM_KEYDOWN/UP`，以及 `WM_CHAR` 文本输入。激活通知不等于 `SetForegroundWindow`，不会改变系统前台。任务需用目标 UI 变化确认按键被游戏接收，不能仅看返回值。
-6. **批量保护上下文（`operate`）**：连续多次 UI 点击包裹在 `self.operate(...)` 内，全程只礼让、借用与回放还原一次光标。
+6. **键盘双通道**：
+   - **原始输入通道**：确认游戏实际前台后发送扫描码，供 Unity New Input System 接收。抬键按实际按下通道配对；失败、F9、MCP 取消、异常与窗口断开时只释放已持有输入。
+   - **纯后台通道（`foreground=False`）**：连续投递 `WM_ACTIVATE + WM_SETFOCUS + WM_KEYDOWN/UP`，以及 `WM_CHAR` 文本输入。激活通知不等于 `SetForegroundWindow`，不会改变系统前台。任务需用目标 UI 变化确认按键被游戏接收，不能仅看返回值。
+7. **批量保护上下文（`operate`）**：连续多次 UI 点击包裹在 `self.operate(...)` 内，全程只保存和位移回放还原一次光标。
 
-相对视角与 Alt HUD 点击沿用短暂借焦、执行、归还的实现。视角正常与异常路径均归还；Alt 点击先释放修饰键并归还焦点，再由光标保护上下文回放用户位置。当前验收范围见 [宿主桌面后台回归记录](records/desktop-background-validation-2026-12-09.md)。
+显式前台任务以 `AutoNavigateTask` 为代表；普通任务中的少数原始输入动作仍按动作粒度置前并还焦。历史实机证据与当时的实现边界见 [宿主桌面后台回归记录](records/desktop-background-validation-2026-12-09.md)，不替代本版验证。
 
 ## 1.5 启动器阶段（Google Play / 官方启动器）的三模式适配
 
@@ -63,16 +64,22 @@
 
 1. **普通桌面后台模式（模式 C）**：
    - 自动识别到 Google Play 渠道时通过 `googleplaygames://` 协议唤起星布谷地启动器（窗口进程为 `HYP.exe`），否则优先启动官方启动器；
-   - 启动器阶段直接通过独立 `PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT)` 后台抓帧并传给 `self.ocr(frame=...)` 识别右下角「开始游戏 / 更新 / 运行中」，全程不劫持 `DeviceManager` / `HwndWindow`，杜绝启动器退出触发 `Game Exited` 误报通知；因 `HYP.exe` 界面由内嵌 CEF 子窗口（`Chrome_RenderWidgetHostHWND`）承载，点击消息自动路由至渲染子窗口实现零抢焦、零动光标的纯后台点击；
+   - 启动器阶段直接通过独立 `PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT)` 后台抓帧并传给 `self.ocr(frame=...)` 识别右下角「开始游戏 / 更新 / 运行中」，全程不劫持 `DeviceManager` / `HwndWindow`，杜绝启动器退出触发 `Game Exited` 误报通知；因 `HYP.exe` 界面由内嵌 CEF 子窗口（`Chrome_RenderWidgetHostHWND`）承载，点击消息自动路由至渲染子窗口执行后台点击；
    - 待 `PetitPlanet.exe` 主窗口尺寸稳定后通过标准 `do_refresh` 绑定捕获，并回写设备连接状态通知 GUI 顶栏刷新为已连接。
 2. **ChildSession 内部模式（模式 B）**：
-   - 在子会话独立桌面内同样由 `LauncherTask` 执行协议/启动器拉起、独立后台抓帧 OCR 与 CEF 子窗口点击，对宿主机主桌面零干扰。
+   - 在子会话独立桌面内同样由 `LauncherTask` 执行协议/启动器拉起、独立后台抓帧 OCR 与 CEF 子窗口点击，键鼠输入留在当前子会话。
 3. **宿主控 ChildSession 模式（模式 A）**：
-   - `LauncherTask` 直接经子会话 Agent（`launch` / `configure` / `frame` / `front` / `click`）在子会话内部自动唤起 Google Play / 官方启动器、OCR 识别并点击「开始游戏 / 更新」，完成后立刻切回追踪 `PetitPlanet.exe` 并绑定宿主捕获与刷新顶栏状态，全程零干扰宿主机鼠标和前台。
+   - `LauncherTask` 直接经子会话 Agent（`launch` / `configure` / `frame` / `front` / `click`）在子会话内部自动唤起 Google Play / 官方启动器、OCR 识别并点击「开始游戏 / 更新」，完成后立刻切回追踪 `PetitPlanet.exe` 并绑定宿主捕获与刷新顶栏状态，代理置前失败时停止当前流程。
 
 Google Play 协议唤起前会清理同用户、其他会话中已无《星布谷地》进程的用户后端及其产品目录内子进程，并等待它们全部退出。Google Play 首页本身也会启动 `crosvm.exe`，因此虚拟机存在不能单独作为游戏仍运行的依据；真实游戏进程仍会阻止迁移。目标会话、其他用户、其他产品目录与系统服务保持原有排除约束。宿主 GUI 启动与进程清理的实机结果见 [启动复验记录](records/fishing-turnaround-validation-2026-12-09.md#宿主直接启动修复复验)。
 
-## 1.6 常见问题排查
+## 1.6 文本输入与退出确认
+
+- 兑换码通过当前交互后端输入。普通桌面投递字符消息，子会话内使用 Pynput，宿主通过代理发送。流程不读写用户剪贴板。字符投递失败、按钮冷却或结果不明时停止继续提交，避免把未确认的码记录为已处理。
+- 「关闭游戏」新配置默认仅正常关闭。普通桌面和子会话内部先校验窗口类、标题及所属进程，超时强退仅针对原进程。宿主通过代理请求关闭，必须收到窗口已消失的响应。旧版强退选项保留，需留意未保存进度。
+- 框架的 `-e` 和任务设置中的执行后退出使用框架自己的退出流程。需要项目的目标校验和等待策略时，单独安排「关闭游戏」。
+
+## 1.7 常见问题排查
 
 - **点击无响应 / `PostMessage` 报访问被拒绝（Error 5）**：游戏或启动器（`HYP.exe`）以管理员权限运行而 `ok-pp` 未提权。请以管理员身份启动 `ok-pp`（`pyappify.yml` 已默认声明 `uac: true`）。
 - **WGC 抓图画面静止或全黑**：检查游戏窗口是否被最小化；最小化会停止 DWM/WGC 帧提交，请恢复窗口（可被其他应用遮挡）。

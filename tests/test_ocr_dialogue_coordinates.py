@@ -100,6 +100,33 @@ def _dialogue_task(monkeypatch):
     return task, runtime
 
 
+def test_pickup_continuous_prompt_and_reappearing_same_item(monkeypatch):
+    task, runtime = _dialogue_task(monkeypatch)
+    task.enabled_item_keys = lambda: ["Auto-Pickup"]
+    task._last_dialogue_seen_at = 0
+    task._last_pickup_label = None
+    task._counts["pickup"] = 0
+    task._detector = SimpleNamespace(ready=False)
+    task._sync_pickup_filter = lambda _: True
+    hit = SimpleNamespace(label="拾取", y=445)
+    task._pickup = SimpleNamespace(ready=True, detect=MagicMock(return_value=hit))
+    runtime._foreground_input.return_value.foreground.return_value = True
+    now = [10.0]
+    monkeypatch.setattr(resident_module.task_time, "monotonic", lambda: now[0])
+    assert task.run()
+    now[0] += 0.26
+    assert not task.run()
+    task._pickup.detect.return_value = None
+    now[0] += 0.1
+    assert not task.run()
+    task._pickup.detect.return_value = hit
+    now[0] += 0.1
+    assert task.run()
+    now[0] += 1.0
+    assert task.run()
+    assert runtime.press_key.call_count == task._counts["pickup"] == 3
+
+
 def test_background_typing_escalates_after_unchanged_attempts(monkeypatch):
     task, runtime = _dialogue_task(monkeypatch)
     now = [10.0]

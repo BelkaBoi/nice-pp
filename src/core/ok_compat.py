@@ -1,4 +1,4 @@
-"""ok-script 3.0.18 运行期兼容补丁模块。
+"""ok-script 3.0.26 运行期兼容补丁模块。
 
 在不修改第三方虚拟环境源码的前提下，集中兜底已定位的上游框架问题：
 1. ChildSessionWindow.info：消除子会话断开时 RunBar 在 Qt 主线程触发的 2 秒同步 TCP 阻塞卡顿；
@@ -711,15 +711,25 @@ def _patch_connection_popover_layout() -> bool:
     return changed
 
 
-def _release_executor_inputs(executor: Any) -> None:
-    """安全释放当前交互层按住的全部键盘与鼠标按键，防止暂停或停止任务时卡键。"""
+def _release_executor_inputs(executor: Any, *, end_scope: bool = True) -> None:
+    """释放当前任务输入；暂停保留前台范围，停止与销毁时才结束范围。"""
     if executor is None:
         return
     task = getattr(executor, "current_task", None)
+    end_task_scope = getattr(task, "end_foreground_scope", None)
+    if end_scope and callable(end_task_scope):
+        try:
+            end_task_scope()
+        except Exception as exc:  # noqa: BLE001 - 第三方窗口清理异常不得阻断后续释放
+            logger.error(f"Failed to end task foreground scope: {exc!r}")
     release_task = getattr(task, "release_all_inputs", None)
     if callable(release_task):
-        release_task()
-        return
+        try:
+            release_task()
+            return
+        except Exception as exc:  # noqa: BLE001 - 继续使用交互层兜底清理
+            # 任务级清理失败时继续尝试交互层兜底，不能让异常掩盖原始执行结果。
+            logger.error(f"Failed to release task keys: {exc!r}")
     candidates: list[Any] = []
     inter = getattr(executor, "interaction", None)
     if inter is not None:
@@ -729,12 +739,18 @@ def _release_executor_inputs(executor: Any) -> None:
     if dm_inter is not None and dm_inter not in candidates:
         candidates.append(dm_inter)
     for target in candidates:
+        end_interaction_scope = getattr(target, "end_foreground_scope", None)
+        if end_scope and callable(end_interaction_scope):
+            try:
+                end_interaction_scope()
+            except Exception as exc:  # noqa: BLE001 - 单个后端清理失败不能阻断其他后端
+                logger.error(f"Failed to end interaction foreground scope: {exc!r}")
         release_fn = getattr(target, "release_all", None)
         if callable(release_fn):
             try:
                 release_fn()
-            except Exception as exc:
-                logger.debug("Failed to release interaction keys", exc_info=exc)
+            except Exception as exc:  # noqa: BLE001 - keep the original stop reason and continue cleanup
+                logger.error(f"Failed to release interaction keys: {exc!r}")
 
 
 def _patch_session_input() -> bool:
@@ -761,7 +777,17 @@ def _patch_session_input() -> bool:
                 return False
             return send_mouse_relative(dx, dy)
 
+        def _input_text(self: Any, text: str) -> bool:
+            # 框架的 Pynput 后端继承了空实现。只在本会话目标可交互时输入。
+            from pynput import keyboard
+
+            if not self.clickable():
+                return False
+            keyboard.Controller().type(text)
+            return True
+
         PynputInteraction.move_relative = _move_relative
+        PynputInteraction.input_text = _input_text
         setattr(PynputInteraction, _PATCHED_FLAG, True)
         changed = True
     if not _is_patched(cs_host.agent_script):
@@ -783,13 +809,25 @@ def _patch_executor_stop_and_release() -> bool:
         return False
 
     orig_pause = cls.pause
+    orig_start = cls.start
     orig_stop_current = cls.stop_current_task
 
     def _patched_pause(self: Any, task: Any = None) -> Any:
         result = orig_pause(self, task=task)
+        if result and task is None and not getattr(self, "debug_mode", False):
+            self._pp_pause_since = time.monotonic()
         if task is not None or getattr(self, "paused", False):
-            _release_executor_inputs(self)
+            # 前台任务恢复后仍属于同一任务范围；暂停只松开输入，不丢弃原焦点记录。
+            _release_executor_inputs(self, end_scope=False)
         return result
+
+    def _patched_start(self: Any) -> Any:
+        # 在唤醒任务线程前结算暂停，不能将第一次观察到恢复的时刻当作恢复时刻。
+        since = getattr(self, "_pp_pause_since", None)
+        if since is not None:
+            self._pp_paused_total = getattr(self, "_pp_paused_total", 0.0) + time.monotonic() - since
+            self._pp_pause_since = None
+        return orig_start(self)
 
     def _patched_stop_current_task(self: Any) -> Any:
         try:
@@ -802,6 +840,7 @@ def _patch_executor_stop_and_release() -> bool:
                     wake_fn()
 
     cls.pause = _patched_pause
+    cls.start = _patched_start
     cls.stop_current_task = _patched_stop_current_task
     setattr(cls, _PATCHED_FLAG, True)
     return True
@@ -834,6 +873,27 @@ def _child_session_launch_task(executor: Any) -> Any | None:
         if isinstance(task, wanted):
             return task
     return None
+
+
+def _patch_mcp_runner_cleanup() -> bool:
+    """MCP run 结束时释放输入：run_code/harness 可能没有 BasePPTask 的 release_all_inputs。"""
+    from ok.core.mcp_runner import McpTaskRunner
+
+    cls = McpTaskRunner
+    if _is_patched(cls):
+        return False
+
+    orig_run_task = cls._run_task
+
+    def _patched_run_task(self: Any, run_id: Any, load: Any, directory: Any) -> Any:
+        try:
+            return orig_run_task(self, run_id, load, directory)
+        finally:
+            _release_executor_inputs(getattr(self, "executor", None))
+
+    cls._run_task = _patched_run_task
+    setattr(cls, _PATCHED_FLAG, True)
+    return True
 
 
 def _patch_run_bar_hotkey_stop() -> bool:
@@ -912,13 +972,14 @@ def _patch_run_bar_hotkey_stop() -> bool:
 
 
 def apply_ok_script_patches(*, include_gui: bool = True) -> dict[str, bool]:
-    """幂等挂载所有 ok-script 3.0.18 运行期兼容补丁，返回各项补丁本次是否新挂载。"""
+    """幂等挂载所有 ok-script 3.0.26 运行期兼容补丁，返回各项补丁本次是否新挂载。"""
     results: dict[str, bool] = {}
 
     patch_steps: list[tuple[str, Any]] = [
         ("child_session_nonblocking_info", _patch_child_session_window_nonblocking),
         ("child_session_host_and_tab", lambda: _patch_child_session_host_and_tab(include_gui=include_gui)),
         ("executor_stop_and_release", _patch_executor_stop_and_release),
+        ("mcp_runner_cleanup", _patch_mcp_runner_cleanup),
         ("session_input", _patch_session_input),
     ]
     if include_gui:
@@ -933,8 +994,8 @@ def apply_ok_script_patches(*, include_gui: bool = True) -> dict[str, bool]:
     for name, fn in patch_steps:
         try:
             results[name] = bool(fn())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 单项补丁失败不应阻断其余兼容补丁
             results[name] = False
-            logger.warning(f"Applying ok-script compatibility patch {name} failed", exc_info=exc)
+            logger.warning(f"Applying ok-script compatibility patch {name} failed: {exc!r}")
 
     return results

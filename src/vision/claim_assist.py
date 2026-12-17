@@ -62,6 +62,8 @@ ENCYCLOPEDIA_MAIN_TARGETS: tuple[tuple[str, int, int], ...] = (
     ("当前收藏值", 147, 655),
 )
 ENCYCLOPEDIA_TOP_PILL_ROI = (340, 6, 600, 76)
+# 页签栏左端的里程碑礼盒入口；实测中心 (450,27)，右侧第一个页签图标自 x≈476 起，故右界取 482 避免吞掉页签角标
+ENCYCLOPEDIA_MILESTONE_GIFT_ROI = (424, 2, 58, 66)
 ENCYCLOPEDIA_MILESTONE_BAR_ROI = (280, 608, 940, 98)
 ENCYCLOPEDIA_CAPSULE_ROI = (50, 605, 280, 95)
 ENCYCLOPEDIA_CAPSULE_PT = (180, 656)
@@ -181,8 +183,14 @@ def find_gift_badges_roi(
     *,
     threshold: float = 0.76,
     prioritize_sub_x: int | None = None,
+    scale_factors: tuple[int, ...] = (1, 2),
 ) -> list[tuple[int, int]]:
-    """在指定 ROI 内去重检测橙色小礼盒角标中心点。"""
+    """在指定 ROI 内去重检测橙色礼盒角标中心点。
+
+    ``scale_factors`` 中的 ``2`` 表示把 ROI 裁剪按半分辨率再匹配一次，等效于 2 倍尺度模板。
+    服饰页套装礼盒实测约 47px，单尺度最高仅 0.60；半分辨率可得 0.84，
+    而同页装饰性橙色图标在两种尺度下均不超过 0.53，因此不会引入误命中。
+    """
     if frame is None or tpl is None or frame.ndim != 3:
         return []
     rx, ry, rw, rh = roi
@@ -196,14 +204,28 @@ def find_gift_badges_roi(
     hsv = cv2.cvtColor(half, cv2.COLOR_BGR2HSV)
     if int(cv2.countNonZero(cv2.inRange(hsv, _ORANGE_BADGE_LOWER, _ORANGE_BADGE_UPPER))) < 14:
         return []
-    res = cv2.matchTemplate(crop, tpl, cv2.TM_CCOEFF_NORMED)
-    ys, xs = np.where(res >= threshold)
-    if ys.size == 0:
+
+    raw_hits: list[tuple[float, int, int]] = []
+    for factor in scale_factors:
+        factor = int(factor)
+        if factor <= 0:
+            continue
+        image = crop if factor == 1 else half
+        if factor > 1 and factor != 2:
+            image = crop[::factor, ::factor]
+        if image.shape[0] < th or image.shape[1] < tw:
+            continue
+        res = cv2.matchTemplate(image, tpl, cv2.TM_CCOEFF_NORMED)
+        ys, xs = np.where(res >= threshold)
+        if ys.size == 0:
+            continue
+        raw_hits.extend(
+            (float(res[y, x]), rx + int(x) * factor + (tw * factor) // 2, ry + int(y) * factor + (th * factor) // 2)
+            for y, x in zip(ys, xs)
+        )
+    if not raw_hits:
         return []
-    raw_hits = sorted(
-        ((float(res[y, x]), rx + int(x) + tw // 2, ry + int(y) + th // 2) for y, x in zip(ys, xs)),
-        reverse=True,
-    )
+    raw_hits.sort(reverse=True)
     deduped: list[tuple[int, int]] = []
     for _, px, py in raw_hits:
         if all(abs(px - hx) > 16 or abs(py - hy) > 16 for hx, hy in deduped):
@@ -829,6 +851,7 @@ def claim_encyclopedia_category_page(
     claimed = 0
     tried_tabs: list[int] = []
     tried_content_badges: list[tuple[int, int]] = []
+    tried_milestone_gifts: list[tuple[int, int]] = []
     expanded_bar_this_tab = False
     scroll_steps = 0
     last_scroll_frame: np.ndarray | None = None
@@ -891,10 +914,38 @@ def claim_encyclopedia_category_page(
                     cx, cy, cw, ch = claim_btn.box
                     clk(cx + cw // 2, cy + ch // 2, 0.8)
                     dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
-            claimed += 1
+            # 只有角标确实消失才计为领取，避免"点过即报完成"掩盖漏领
+            verify_frame = cap()
+            still_badged = verify_frame is not None and any(
+                abs(pt[0] - bx) <= 16 and abs(pt[1] - by) <= 16
+                for pt in find_gift_badges_roi(verify_frame, badge_tpl, ENCYCLOPEDIA_CONTENT_GIFT_ROI, threshold=0.76)
+            )
+            if still_badged:
+                log_fn = getattr(runtime, "log", None)
+                if callable(log_fn):
+                    log_fn(f"Encyclopedia gift badge ({bx},{by}) did not disappear after clicking; not counted as claimed.", detail=True)
+            else:
+                claimed += 1
             continue
 
-        top_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_TOP_PILL_ROI, threshold=0.76)
+        # 页签栏左端是里程碑礼盒入口而非页签角标，需单独打开后再走里程碑领奖分支
+        milestone_gifts = [
+            pt
+            for pt in find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MILESTONE_GIFT_ROI, threshold=0.76)
+            if all(abs(pt[0] - tb[0]) > 14 or abs(pt[1] - tb[1]) > 14 for tb in tried_milestone_gifts)
+        ]
+        if milestone_gifts:
+            mx, my = milestone_gifts[0]
+            tried_milestone_gifts.append(milestone_gifts[0])
+            clk(mx, my, 0.8)
+            dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+            continue
+
+        top_badges = [
+            pt
+            for pt in find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_TOP_PILL_ROI, threshold=0.76)
+            if not _point_in_roi(pt, ENCYCLOPEDIA_MILESTONE_GIFT_ROI)
+        ]
         selected_has_badge = False
         next_tab: tuple[int, int] | None = None
         for bx, by in top_badges:

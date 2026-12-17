@@ -246,7 +246,8 @@ def perform_safe_eat(
 
     def _is_recovered(img: np.ndarray, st: FoodStatus, *, hud_visible: bool | None = None) -> bool:
         hud_ok = _is_gameplay_hud_visible(img) if hud_visible is None else hud_visible
-        if not hud_ok or st.hunger_zero:
+        # 鱼竿图标在餐食栏隐藏时仍可见，此时无法判断体力是否恢复。
+        if not hud_ok or st.hunger_zero or not food_vision.is_hud_visible(img):
             return False
         if started_from_toast and getattr(st, "low_stamina_toast", False):
             return False
@@ -366,7 +367,8 @@ def perform_safe_eat(
             if early is not None:
                 return early
         press_at = task_time.monotonic()
-        runtime.press_key("food", post_delay=0.0)
+        if not runtime.press_key("food", post_delay=0.0):
+            return (False, 0, latest)
         deadline = task_time.monotonic() + max(0.5, float(settle_timeout_s))
         saw_modal = False
         saw_eat_anim = False

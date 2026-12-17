@@ -715,11 +715,29 @@ class DialogueDetector:
                 return True
         return False
 
+    def _find_arrow_hit(self, frame: np.ndarray) -> DialogueHit | None:
+        """匹配气泡底部中央的水滴继续图标。
+
+        每日播报沿用同一继续图标，但气泡是深色半透明底 + 奶油色字，无法通过奶油气泡体判定；
+        该图标是本项目唯一稳定的“可点击推进”证据，因此单独抽出供两条气泡路径复用。
+        """
+        ax, ay, aw, ah = ARROW_ROI
+        arrow_crop = frame[ay : ay + ah, ax : ax + aw]
+        best_arrow: DialogueHit | None = None
+        for name, bgr, alpha in self._arrow_templates:
+            sq, cc = self._match_masked(arrow_crop, bgr, alpha)
+            if sq >= ARROW_SQ_THRESHOLD and cc >= ARROW_CC_THRESHOLD:
+                hit = DialogueHit("teardrop", name, sq, cc)
+                if best_arrow is None or (hit.cc_score, hit.sq_score) > (best_arrow.cc_score, best_arrow.sq_score):
+                    best_arrow = hit
+        return best_arrow
+
     def detect(self, frame: np.ndarray | None, *, include_waiting: bool = False) -> DialogueHit | None:
         if frame is None or getattr(frame, "ndim", 0) != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         if not self._has_cream_bubble_body(frame):
-            return None
+            # 深色气泡（每日播报）没有奶油体与引号水印，只以继续图标为证据，避免在世界暗背景上误判。
+            return self._find_arrow_hit(frame)
         quote_scores = self._match_bubble_quote(frame)
         if self._quote_template is not None and quote_scores is None:
             return None
@@ -741,15 +759,7 @@ class DialogueDetector:
                 return DialogueHit("waiting", "continue_dots.png", 1.0, 1.0)
             return None
 
-        ax, ay, aw, ah = ARROW_ROI
-        arrow_crop = frame[ay : ay + ah, ax : ax + aw]
-        best_arrow: DialogueHit | None = None
-        for name, bgr, alpha in self._arrow_templates:
-            sq, cc = self._match_masked(arrow_crop, bgr, alpha)
-            if sq >= ARROW_SQ_THRESHOLD and cc >= ARROW_CC_THRESHOLD:
-                hit = DialogueHit("teardrop", name, sq, cc)
-                if best_arrow is None or (hit.cc_score, hit.sq_score) > (best_arrow.cc_score, best_arrow.sq_score):
-                    best_arrow = hit
+        best_arrow = self._find_arrow_hit(frame)
         if best_arrow is not None:
             return best_arrow
 

@@ -1,11 +1,9 @@
-"""Windows 游戏窗口查找、前台激活、DPI 感知坐标、用户活动礼让与底层消息工具。"""
+"""Windows 游戏窗口查找、前台激活、DPI 感知坐标与底层消息工具。"""
 
 from __future__ import annotations
 
 import ctypes
-import os
 import time
-from collections.abc import Callable
 from contextlib import contextmanager
 from ctypes import wintypes
 
@@ -39,11 +37,6 @@ _SM_CXVIRTUALSCREEN = 78
 _SM_CYVIRTUALSCREEN = 79
 _PW_CLIENTONLY = 0x00000001
 _PW_RENDERFULLCONTENT = 0x00000002
-
-_MOUSE_VKS = (0x01, 0x02, 0x04, 0x05, 0x06)  # L, R, M, X1, X2
-_MODIFIER_VKS = (0x10, 0x11, 0x12, 0x5B, 0x5C)  # Shift, Ctrl, Alt, LWin, RWin
-_USER_IDLE_THRESHOLD_MS = 150
-_STILL_SAMPLES_REQUIRED = 3
 
 # Windows MapVirtualKeyW(MAPVK_VK_TO_VSC_EX) 对方向键/导航键不返回 0xE0 前缀，
 # 必须显式标为扩展键，否则 SendInput 会把它们发成数字小键盘键
@@ -107,13 +100,6 @@ class _INPUT(ctypes.Structure):
     ]
 
 
-class _LASTINPUTINFO(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wintypes.UINT),
-        ("dwTime", wintypes.DWORD),
-    ]
-
-
 class _MONITORINFO(ctypes.Structure):
     _fields_ = [
         ("cbSize", wintypes.DWORD),
@@ -127,8 +113,6 @@ def _configure_win32_apis() -> None:
     """显式声明 ctypes 参数与返回类型，避免 64 位句柄/指针截断。"""
     _kernel32.GetCurrentThreadId.argtypes = []
     _kernel32.GetCurrentThreadId.restype = wintypes.DWORD
-    _kernel32.GetTickCount.argtypes = []
-    _kernel32.GetTickCount.restype = wintypes.DWORD
 
     _user32.IsWindow.argtypes = [wintypes.HWND]
     _user32.IsWindow.restype = wintypes.BOOL
@@ -168,10 +152,6 @@ def _configure_win32_apis() -> None:
     _user32.GetCursorPos.restype = wintypes.BOOL
     _user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
     _user32.SetCursorPos.restype = wintypes.BOOL
-    _user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-    _user32.GetAsyncKeyState.restype = ctypes.c_short
-    _user32.GetLastInputInfo.argtypes = [ctypes.POINTER(_LASTINPUTINFO)]
-    _user32.GetLastInputInfo.restype = wintypes.BOOL
     _user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     _user32.GetSystemMetrics.restype = ctypes.c_int
     _user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
@@ -224,6 +204,11 @@ def per_monitor_dpi():
 def is_valid_window(hwnd: int) -> bool:
     """判断窗口句柄是否仍有效。"""
     return bool(hwnd and _user32.IsWindow(hwnd))
+
+
+def is_minimized(hwnd: int) -> bool:
+    """窗口最小化或已销毁时不能依赖新的捕获帧。"""
+    return not is_valid_window(hwnd) or bool(_user32.IsIconic(hwnd))
 
 
 def is_foreground(hwnd: int) -> bool:
@@ -358,118 +343,6 @@ def is_screen_point_clickable(
         return False
     left, top, right, bottom = bounds
     return left <= int(screen_x) < right and top <= int(screen_y) < bottom
-
-
-def any_mouse_button_down() -> bool:
-    """检测用户当前是否正按住任意物理鼠标键。"""
-    return any((_user32.GetAsyncKeyState(vk) & 0x8000) != 0 for vk in _MOUSE_VKS)
-
-
-def any_modifier_down() -> bool:
-    """检测用户当前是否正按住 Shift/Ctrl/Alt/Win 修饰键。"""
-    return any((_user32.GetAsyncKeyState(vk) & 0x8000) != 0 for vk in _MODIFIER_VKS)
-
-
-def get_last_input_age_ms() -> int | None:
-    """获取距离上一次系统键盘或鼠标输入的毫秒数。"""
-    info = _LASTINPUTINFO()
-    info.cbSize = ctypes.sizeof(_LASTINPUTINFO)
-    if not _user32.GetLastInputInfo(ctypes.byref(info)):
-        return None
-    now_tick = int(_kernel32.GetTickCount())
-    return (now_tick - int(info.dwTime)) & 0xFFFFFFFF
-
-
-def _is_self_process_foreground() -> bool:
-    fg = int(_user32.GetForegroundWindow() or 0)
-    if not fg:
-        return False
-    pid = wintypes.DWORD(0)
-    _user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
-    return int(pid.value) in (os.getpid(), os.getppid())
-
-
-def yield_for_user_mouse(
-    *,
-    move_budget_s: float = 0.30,
-    button_budget_s: float = 1.20,
-    stopped: Callable[[], bool] | None = None,
-) -> bool:
-    """借光标前礼让用户鼠标活动：若用户正按住按键或快速滑动光标则短暂等待停手。"""
-    button_deadline = time.monotonic() + max(0.0, float(button_budget_s))
-    move_deadline = time.monotonic() + max(0.0, float(move_budget_s))
-
-    saw_button = False
-    while any_mouse_button_down():
-        saw_button = True
-        if stopped and stopped():
-            return False
-        if time.monotonic() >= button_deadline:
-            return True
-        time.sleep(0.015)
-
-    if saw_button:
-        time.sleep(0.035)
-        if stopped and stopped():
-            return False
-
-    age_ms = get_last_input_age_ms()
-    if age_ms is not None and age_ms >= _USER_IDLE_THRESHOLD_MS:
-        return True
-
-    prev = get_cursor_pos()
-    saw_motion = False
-    still_samples = 0
-    while time.monotonic() < move_deadline:
-        if stopped and stopped():
-            return False
-        time.sleep(0.02)
-        if any_mouse_button_down():
-            while any_mouse_button_down() and time.monotonic() < button_deadline:
-                if stopped and stopped():
-                    return False
-                time.sleep(0.015)
-            return not (stopped and stopped())
-        cur = get_cursor_pos()
-        if cur == prev:
-            if not saw_motion:
-                return True
-            still_samples += 1
-            if still_samples >= _STILL_SAMPLES_REQUIRED:
-                return True
-        else:
-            saw_motion = True
-            still_samples = 0
-            prev = cur
-    return not (stopped and stopped())
-
-
-def yield_for_user_idle(
-    *,
-    hwnd: int = 0,
-    self_idle_ms: int = 350,
-    other_idle_ms: int = 900,
-    max_wait_s: float = 4.0,
-    stopped: Callable[[], bool] | None = None,
-) -> bool:
-    """短暂焦脉冲发键前等待用户自然输入间隙，避免打断打字或输入法选词。"""
-    deadline = time.monotonic() + max(0.0, float(max_wait_s))
-    release_deadline = deadline + 1.5
-    while True:
-        if stopped and stopped():
-            return False
-        if hwnd and is_foreground(hwnd):
-            return True
-        now = time.monotonic()
-        busy = any_mouse_button_down() or any_modifier_down()
-        if not busy:
-            threshold_ms = self_idle_ms if _is_self_process_foreground() else other_idle_ms
-            age_ms = get_last_input_age_ms()
-            if age_ms is None or age_ms >= threshold_ms or now >= deadline:
-                return True
-        elif now >= release_deadline:
-            return True
-        time.sleep(0.04)
 
 
 def make_lparam(x: int, y: int) -> int:
@@ -774,8 +647,8 @@ def click_child_window_bg(
     try:
         time.sleep(max(0.02, float(down_time)))
     finally:
-        post_window_message(int(child_hwnd), win32con.WM_LBUTTONUP, 0, lp)
-    return True
+        released = post_window_message(int(child_hwnd), win32con.WM_LBUTTONUP, 0, lp)
+    return released
 
 
 def click_window_bg(
@@ -801,8 +674,8 @@ def click_window_bg(
     try:
         time.sleep(max(0.02, float(down_time)))
     finally:
-        post_window_message(int(top_hwnd), win32con.WM_LBUTTONUP, 0, lp)
-    return True
+        released = post_window_message(int(top_hwnd), win32con.WM_LBUTTONUP, 0, lp)
+    return released
 
 
 def capture_window_client_bgr(hwnd: int) -> np.ndarray | None:

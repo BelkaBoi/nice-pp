@@ -689,7 +689,12 @@ class FishingSessionTracker:
             self.fish[fish_name] += 1
         self.note_catch_rarity(fish_name, rarity)
         self.sync(casts=casts, eats=eats, escaped=escaped, timeouts=timeouts, meta=meta)
-        self.flush(force=True)
+        # 常驻辅助只在成功收竿时记账，没有独立任务的结束回调。下一条鱼继续更新同一行。
+        if self.mode == "assist":
+            ended_at = datetime.now().astimezone().isoformat(timespec="seconds")
+            self.flush(force=True, status="completed", ended_at=ended_at)
+        else:
+            self.flush(force=True)
 
     def flush(
         self,

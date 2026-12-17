@@ -1,8 +1,12 @@
-import ok
+"""用户桌面入口。"""
 
-from src.config import config
-from src.core.ok_compat import apply_ok_script_patches
+from src.bootstrap import start_gui
+
+
+def main() -> None:
+    """启动正式界面。"""
+    start_gui(debug=False)
+
 
 if __name__ == "__main__":
-    apply_ok_script_patches(include_gui=True)
-    ok.OK(config).start()
+    main()

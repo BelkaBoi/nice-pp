@@ -191,6 +191,8 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
     FOOTPRINTS_COOLDOWN = 1.60
     ENCYCLOPEDIA_INTERVAL = 0.60
     ENCYCLOPEDIA_COOLDOWN = 1.60
+    # 同一静态收藏页 0 领取后先暂停，但到期必须重试；否则一次漏领会让该画面永久不再检查
+    ENCYCLOPEDIA_STALL_RETRY_S = 60.0
     TYPING_COOLDOWN = 0.12
     TEARDROP_COOLDOWN = 0.14
     CHOICE_COOLDOWN = 0.16
@@ -226,6 +228,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
         self._assist_fishing_tracker: FishingSessionTracker | None = None
 
         self._pickup_filter_sig: tuple[Any, ...] | None = None
+        self._last_pickup_label: str | None = None
         self._next_allowed: dict[str, float] = {}
         self._counts: dict[str, int] = {
             "dialogue": 0,
@@ -263,6 +266,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
         self._fp_stalled_sig: np.ndarray | None = None
         self._enc_reject_sig: np.ndarray | None = None
         self._enc_stalled_sig: np.ndarray | None = None
+        self._enc_stalled_at = 0.0
         self._last_info_snapshot: tuple[int, int, int, int, int] | None = None
         self._choice_click_retries: int = 0
 
@@ -731,7 +735,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
 
             # 5. 自动拾取（3D 交互，前台防误触）
             in_dialogue_short = dialogue_active_now or (now - self._last_dialogue_seen_at) < 0.55
-            if "Auto-Pickup" in enabled_set and foreground and not in_dialogue_short and self._ready_by_cooldown("pickup", now):
+            if "Auto-Pickup" in enabled_set and foreground and not in_dialogue_short:
                 if self._pickup is None:
                     self._pickup = PickupDetector()
                 if self._pickup.ready and self._sync_pickup_filter(self._pickup):
@@ -743,10 +747,22 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                             in_dialogue_short = True
                     if not in_dialogue_short:
                         p_hit = self._pickup.detect(frame, runtime=runtime)
-                        if p_hit is not None and runtime.press_key("interact", post_delay=0.04):
+                        if p_hit is None:
+                            self._last_pickup_label = None
+                        elif (
+                            self._ready_by_cooldown("pickup", now)
+                            and (p_hit.label != self._last_pickup_label or self._ready_by_cooldown("pickup_same", now))
+                            and runtime.press_key("interact", post_delay=0.04)
+                        ):
+                            # 提示消失后可连续拾取同名物品，持续同一提示则多等一个冷却周期再试。
+                            self._last_pickup_label = p_hit.label
                             self._counts["pickup"] += 1
-                            self._mark_cooldown("pickup", task_time.monotonic(), self.PICKUP_COOLDOWN)
+                            sent_at = task_time.monotonic()
+                            self._mark_cooldown("pickup", sent_at, self.PICKUP_COOLDOWN)
+                            self._mark_cooldown("pickup_same", sent_at, 2 * self.PICKUP_COOLDOWN)
                             acted_any = True
+            else:
+                self._last_pickup_label = None
 
             # 6. 自动跳跃
             if (
@@ -875,8 +891,10 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                             is_rej = self._enc_reject_sig is not None and not self._collection_vision.sig_changed(
                                 self._enc_reject_sig, hdr_sig
                             )
-                            is_stalled = self._enc_stalled_sig is not None and not self._collection_vision.sig_changed(
-                                self._enc_stalled_sig, body_sig
+                            is_stalled = (
+                                self._enc_stalled_sig is not None
+                                and not self._collection_vision.sig_changed(self._enc_stalled_sig, body_sig)
+                                and (now - self._enc_stalled_at) < self.ENCYCLOPEDIA_STALL_RETRY_S
                             )
                             if not is_rej and not is_stalled:
                                 in_main = claim_helpers.is_encyclopedia_main_header(runtime, frame)
@@ -918,6 +936,7 @@ class ResidentAssistTask(BasePPTask, TriggerTask):
                                         acted_any = True
                                     else:
                                         self._enc_stalled_sig = body_sig
+                                        self._enc_stalled_at = task_time.monotonic()
                             self._mark_cooldown("encyclopedia", task_time.monotonic(), self.ENCYCLOPEDIA_COOLDOWN)
                         elif want_enc:
                             self._mark_cooldown("encyclopedia", now, self.ENCYCLOPEDIA_INTERVAL)

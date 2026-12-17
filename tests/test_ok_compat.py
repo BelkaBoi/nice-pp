@@ -40,6 +40,19 @@ def test_session_input_propagates_agent_errors_without_host_input(monkeypatch):
 
 
 @pytest.mark.parametrize("clickable", [False, True])
+def test_pynput_text_requires_clickable_session(monkeypatch, clickable):
+    from ok.device.interaction_methods.pynput import PynputInteraction
+
+    ok_compat_mod._patch_session_input()
+    interaction = PynputInteraction.__new__(PynputInteraction)
+    interaction.clickable = MagicMock(return_value=clickable)
+    keyboard = MagicMock()
+    monkeypatch.setattr("pynput.keyboard.Controller", lambda: keyboard)
+    assert interaction.input_text("TEST") is clickable
+    assert keyboard.type.call_count == int(clickable)
+
+
+@pytest.mark.parametrize("clickable", [False, True])
 def test_real_pynput_type_supports_relative_movement_in_its_own_session(monkeypatch, clickable):
     from ok.device.interaction_methods.pynput import PynputInteraction
 
@@ -811,6 +824,32 @@ def test_child_session_launch_task_returns_none_outside_child_session():
         assert ok_compat_mod._child_session_launch_task(executor) is None
 
 
+def test_mcp_runner_cleanup_releases_inputs_without_task_helper(monkeypatch):
+    """MCP run_code/harness 没有 release_all_inputs 时，终态清理仍必须释放交互层按键。"""
+    from ok.core.mcp_runner import McpTaskRunner
+
+    def _failing_run(self, run_id, load, directory):
+        raise RuntimeError("run failed")
+
+    monkeypatch.delattr(McpTaskRunner, ok_compat_mod._PATCHED_FLAG, raising=False)
+    monkeypatch.setattr(McpTaskRunner, "_run_task", _failing_run)
+    assert ok_compat_mod._patch_mcp_runner_cleanup() is True
+
+    release_all = MagicMock()
+    end_foreground_scope = MagicMock()
+    runner = SimpleNamespace(
+        executor=SimpleNamespace(
+            current_task=None,
+            interaction=SimpleNamespace(release_all=release_all, end_foreground_scope=end_foreground_scope),
+            device_manager=None,
+        )
+    )
+    with pytest.raises(RuntimeError, match="run failed"):
+        McpTaskRunner._run_task(runner, "run-1", None, None)
+    end_foreground_scope.assert_called_once_with()
+    release_all.assert_called_once_with()
+
+
 def test_executor_pause_and_run_bar_f9_stop_onetime_and_release_inputs(monkeypatch):
     """回归：按 F9 / RunBar 暂停时彻底停掉运行中与排队的单次任务，并立即释放全部键鼠。"""
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
@@ -865,3 +904,70 @@ def test_executor_pause_and_run_bar_f9_stop_onetime_and_release_inputs(monkeypat
     assert fake_executor.paused is True
     assert release_all.call_count >= 1
     fake_bar.refresh.assert_called_once()
+
+
+def test_cleanup_errors_do_not_stop_fallback_release_or_mask_run_error():
+    task = SimpleNamespace(
+        end_foreground_scope=MagicMock(side_effect=RuntimeError("scope failed")),
+        release_all_inputs=MagicMock(side_effect=RuntimeError("task release failed")),
+    )
+    release_all = MagicMock()
+    interaction = SimpleNamespace(end_foreground_scope=MagicMock(), release_all=release_all)
+    executor = SimpleNamespace(current_task=task, interaction=interaction, device_manager=None)
+
+    with pytest.raises(RuntimeError, match="run failed"):
+        try:
+            raise RuntimeError("run failed")
+        finally:
+            ok_compat_mod._release_executor_inputs(executor)
+
+    task.end_foreground_scope.assert_called_once_with()
+    task.release_all_inputs.assert_called_once_with()
+    interaction.end_foreground_scope.assert_called_once_with()
+    release_all.assert_called_once_with()
+
+
+def test_executor_pause_does_not_erase_active_time_after_resume(monkeypatch):
+    from threading import RLock
+
+    from ok.task.TaskExecutor import TaskExecutor
+
+    from src.tasks.BasePPTask import BasePPTask
+
+    ok_compat_mod._patch_executor_stop_and_release()
+    now = [10.0]
+    monkeypatch.setattr(ok_compat_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(ok_compat_mod.time, "time", lambda: 1000 + now[0])
+    executor = SimpleNamespace(
+        lock=RLock(), _start_thread_locked=MagicMock(), _wake_executor=MagicMock(),
+        paused=False, current_task=None, pause_start=1000, pause_end_time=1000, reset_scene=MagicMock(),
+    )
+    task = BasePPTask.__new__(BasePPTask)
+    task._executor = executor
+    before = task.active_time()
+    now[0] += 1
+    TaskExecutor.pause(executor)
+    now[0] += 30
+    assert task.active_time() - before == 1
+    TaskExecutor.start(executor)
+    now[0] += 4
+    assert task.active_time() - before == 5
+
+
+def test_executor_pause_releases_inputs_without_ending_foreground_scope(monkeypatch):
+    from ok.task.TaskExecutor import TaskExecutor
+
+    ok_compat_mod._patch_executor_stop_and_release()
+    release = MagicMock()
+    monkeypatch.setattr(ok_compat_mod, "_release_executor_inputs", release)
+    executor = SimpleNamespace(
+        paused=False,
+        current_task=None,
+        reset_scene=MagicMock(),
+        _wake_executor=MagicMock(),
+        pause_start=0.0,
+    )
+
+    assert TaskExecutor.pause(executor) is True
+
+    release.assert_called_once_with(executor, end_scope=False)

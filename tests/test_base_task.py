@@ -12,6 +12,18 @@ class _FakeChildSessionInteraction:
     pass
 
 
+class _ForegroundTask(BasePPTask):
+    requires_foreground_input = True
+
+    def run(self) -> bool:
+        return True
+
+
+class _NormalTask(BasePPTask):
+    def run(self) -> bool:
+        return True
+
+
 # 模拟 ok-script 的 ChildSessionInteraction 类名以便验证运行模式识别
 _FakeChildSessionInteraction.__name__ = "ChildSessionInteraction"
 
@@ -44,6 +56,112 @@ def test_runtime_mode_detects_all_three_modes():
     t_desktop = _make_bare_task(interaction=SimpleNamespace(foreground_keyboard=True))
     assert t_desktop.runtime_mode == "desktop_background"
     assert t_desktop.is_child_session_mode is False
+
+
+def test_child_session_selection_applies_before_window_binding():
+    stale = SimpleNamespace(hwnd=123, exists=True, bring_to_front=MagicMock(return_value=True))
+    task = _make_bare_task(hwnd_window=stale)
+    task._executor.device_manager.uses_child_session = lambda: True
+    assert task.runtime_mode == "child_session_host"
+    assert task.ensure_foreground() is False
+    stale.bring_to_front.assert_not_called()
+
+
+def test_failed_drag_skips_settle_delay():
+    interaction = SimpleNamespace(swipe=MagicMock(return_value=False))
+    task = _make_bare_task(interaction=interaction)
+    task.frame_size = lambda: (1280, 720)
+    assert not task.swipe_720p(20, 30, 100, 110, after_sleep=0.3)
+    task.sleep.assert_not_called()
+
+
+def test_failed_registered_task_stops_before_framework_success_and_exit():
+    from ok import TaskDisabledException
+
+    class UnfinishedTask(BasePPTask):
+        def run(self) -> bool:
+            return False
+
+    task = UnfinishedTask.__new__(UnfinishedTask)
+    task._executor = SimpleNamespace(current_task=task, onetime_tasks=[task])
+    with pytest.raises(TaskDisabledException):
+        task.run()
+    task._executor.onetime_tasks = []
+    assert task.run() is False
+    task._executor.onetime_tasks = [task]
+    task._executor.current_task = object()
+    assert task.run() is False
+
+
+def test_normal_task_cannot_end_another_tasks_foreground_scope():
+    interaction = SimpleNamespace(end_foreground_scope=MagicMock())
+    task = _NormalTask.__new__(_NormalTask)
+    task._executor = SimpleNamespace(interaction=interaction, current_task=object())
+    task.run()
+    task.on_destroy()
+    interaction.end_foreground_scope.assert_not_called()
+
+
+def test_disabling_queued_foreground_task_keeps_current_owner():
+    from unittest.mock import patch
+
+    interaction = SimpleNamespace(end_foreground_scope=MagicMock())
+    task = _ForegroundTask.__new__(_ForegroundTask)
+    task._executor = SimpleNamespace(interaction=interaction, current_task=object())
+    task._held_input_buttons = set()
+    task._held_input_keys = set()
+    with patch("ok.BaseTask.disable"):
+        task.disable()
+    interaction.end_foreground_scope.assert_not_called()
+
+
+def test_click_rejection_reaches_runtime_without_success_delay():
+    from src.runtime.pp_runtime import PPRuntime
+
+    interaction = SimpleNamespace(foreground_keyboard=True, click=MagicMock(return_value=False))
+    task = _make_bare_task(interaction=interaction)
+    task.frame_size = lambda: (1280, 720)
+    assert PPRuntime(task).click(200, 300, post_delay=0.3) is False
+    interaction.click.assert_called_once()
+    task.sleep.assert_not_called()
+
+
+def test_failed_child_alt_press_must_not_fall_through_to_plain_click():
+    interaction = SimpleNamespace(click=MagicMock())
+    task = _make_bare_task(interaction=interaction, in_child_session=True)
+    task.frame_size = lambda: (1280, 720)
+    task.key_down_action = MagicMock(return_value=False)
+    assert not task.click_720p(200, 300, hold_alt=True)
+    interaction.click.assert_not_called()
+
+
+def test_foreground_task_scope_wraps_actual_run_entry():
+    task = _ForegroundTask.__new__(_ForegroundTask)
+    task.begin_foreground_scope = MagicMock(return_value=True)
+    task.end_foreground_scope = MagicMock()
+    assert task.run() is True
+    task.begin_foreground_scope.assert_called_once_with()
+    task.end_foreground_scope.assert_called_once_with()
+
+
+def test_only_foreground_tasks_open_scope_on_desktop():
+    interaction = SimpleNamespace(
+        begin_foreground_scope=MagicMock(return_value=True),
+        end_foreground_scope=MagicMock(),
+    )
+    executor = SimpleNamespace(interaction=interaction, device_manager=SimpleNamespace(in_child_session=False))
+
+    normal = _NormalTask.__new__(_NormalTask)
+    normal._executor = executor
+    assert normal.begin_foreground_scope() is False
+    interaction.begin_foreground_scope.assert_not_called()
+
+    foreground = _ForegroundTask.__new__(_ForegroundTask)
+    foreground._executor = executor
+    assert foreground.begin_foreground_scope() is True
+    interaction.begin_foreground_scope.assert_called_once_with(restore_focus=True)
+    foreground.end_foreground_scope()
+    interaction.end_foreground_scope.assert_called_once_with()
 
 
 def test_press_routes_differently_for_child_session_and_desktop():
@@ -221,3 +339,81 @@ def test_child_input_never_checks_host_foreground(internal):
     )
     task.wait_for_input_ready()
     interaction.input_ready.assert_not_called()
+
+
+def test_foreground_task_fails_before_run_when_scope_cannot_start():
+    task = _ForegroundTask.__new__(_ForegroundTask)
+    task._executor = SimpleNamespace(interaction=None, device_manager=SimpleNamespace(in_child_session=False))
+    task.begin_foreground_scope = MagicMock(return_value=False)
+    task.end_foreground_scope = MagicMock()
+
+    with pytest.raises(RuntimeError, match="foreground task not started"):
+        task.run()
+
+    task.begin_foreground_scope.assert_called_once_with()
+    task.end_foreground_scope.assert_not_called()
+
+
+def test_direct_game_action_keeps_raw_channel_after_rebinding():
+    pp_inter = SimpleNamespace(
+        foreground_keyboard=True,
+        send_key=MagicMock(return_value=True),
+        send_key_down=MagicMock(return_value=True),
+    )
+    task = _make_bare_task(interaction=pp_inter)
+    task.get_global_config = MagicMock(return_value={"Interact": "m"})
+
+    task.press("Interact")
+
+    pp_inter.send_key.assert_called_once_with("m", down_time=0.05, foreground=True, restore_focus=True)
+    assert task.key_down_action("m")
+    pp_inter.send_key_down.assert_called_once_with("m", foreground=True)
+
+
+@pytest.mark.parametrize(("target", "resolved", "expected_foreground"), [
+    ("interact", "m", True),
+    ("forward", "z", True),
+    ("food", "z", True),
+    ("food", "m", True),
+    ("map", "f", None),
+])
+def test_runtime_action_routing_is_stable_after_rebinding(target, resolved, expected_foreground):
+    from src.runtime.pp_runtime import PPRuntime
+
+    task = SimpleNamespace(
+        executor=None,
+        enabled=True,
+        paused=False,
+        game_key=lambda _name: resolved,
+        normalize_key_name=lambda key: key,
+        send_raw_key=MagicMock(return_value=True),
+    )
+    runtime = PPRuntime(task)
+
+    assert runtime.press_key(target)
+
+    task.send_raw_key.assert_called_once_with(
+        resolved,
+        down_time=0.05,
+        after_sleep=0.4,
+        foreground=expected_foreground,
+        restore_focus=True,
+    )
+
+
+def test_mouse_actions_do_not_report_rejected_press_as_held():
+    interaction = SimpleNamespace(
+        foreground_keyboard=True,
+        click=MagicMock(return_value=False),
+        mouse_down=MagicMock(return_value=False),
+        mouse_up=MagicMock(return_value=False),
+    )
+    task = _make_bare_task(interaction=interaction)
+
+    assert task.click_mouse_button("left", after_sleep=1) is False
+    assert task.mouse_down_action(key="left") is False
+    assert not task._held_input_buttons
+    task._held_input_buttons.add("left")
+    assert task.mouse_up_action(key="left") is False
+    assert not task._held_input_buttons
+    task.sleep.assert_not_called()

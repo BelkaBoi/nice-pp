@@ -1,11 +1,12 @@
-"""调试入口：打开 debug 模式，日志更详细，模板会按 coco 标注自动裁剪。"""
+"""开发调试入口。"""
 
-import ok
+from src.bootstrap import start_gui
 
-from src.config import config
-from src.core.ok_compat import apply_ok_script_patches
+
+def main() -> None:
+    """启动启用详细日志的界面。"""
+    start_gui(debug=True)
+
 
 if __name__ == "__main__":
-    apply_ok_script_patches(include_gui=True)
-    config["debug"] = True
-    ok.OK(config).start()
+    main()

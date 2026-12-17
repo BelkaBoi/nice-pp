@@ -45,7 +45,9 @@ headers = {"Authorization": f"Bearer {server['token']}"}
 4. Windows 卸载注册表与 HoYoPlay / `PetitPlanet Launcher` 注册表项
 5. `%LOCALAPPDATA%\PetitPlanet Launcher\config.ini` 中的 `Download.gameDir`
 
-在脚本或测试验收中，只需调用：
+这里的配置属于启动器。渠道通过 Windows 中该产品对应安装的卸载记录与协议注册状态判断，不打开游戏目录中的客户端配置或清单。实机验收时先核对模式和已选渠道，禁止在公共日志中输出完整路径或账号信息。
+
+在脚本或测试验收中可调用以下接口。
 
 ```python
 from src.core.game_locator import calculate_pc_exe_path

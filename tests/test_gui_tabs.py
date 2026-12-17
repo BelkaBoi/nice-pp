@@ -46,6 +46,66 @@ def _make_fake_resident_task() -> ResidentAssistTask:
     return task
 
 
+def test_quick_page_tracks_binding_and_queue_without_requesting_frames(qapp, tmp_path):
+    from src.tasks.AutoNavigateTask import AutoNavigateTask
+
+    task = AutoNavigateTask.__new__(AutoNavigateTask)
+    task._enabled = True
+    task._paused = False
+    task.running = False
+    dm = SimpleNamespace(in_child_session=False, hwnd_window=SimpleNamespace(exists=False, hwnd=0))
+    tab = QuickAssistTab(stats_root=tmp_path)
+    tab.executor = SimpleNamespace(onetime_tasks=[task], trigger_tasks=[], device_manager=dm, paused=False)
+    try:
+        tab._refresh_dynamic_state()
+        assert "Not Connected" in tab.mode_pill.text()
+        _, button, status = next(row for row in tab._quick_buttons if row[0] is AutoNavigateTask)
+        assert "Queued" in status.text()
+        assert "foreground" in button.toolTip()
+        dm.uses_child_session = lambda: True
+        dm.hwnd_window.exists = True
+        tab._refresh_dynamic_state()
+        assert "Host ChildSession" in tab.mode_pill.text() and "Not Connected" in tab.mode_pill.text()
+        dm.hwnd_window.is_child_session = True
+        dm.hwnd_window.exists = True
+        task.running = True
+        tab._refresh_dynamic_state()
+        assert "Host ChildSession" in tab.mode_pill.text() and "Connected" in tab.mode_pill.text()
+        assert "Running" in status.text()
+        assert "isolated" in button.toolTip()
+        dm.in_child_session = True
+        dm.hwnd_window = SimpleNamespace(exists=True, hwnd=10)
+        tab.executor.paused = True
+        tab._refresh_dynamic_state()
+        assert "Inside ChildSession" in tab.mode_pill.text()
+        assert "Paused" in status.text()
+        tab.executor.connected = lambda: False
+        tab._refresh_dynamic_state()
+        assert "Not Connected" in tab.mode_pill.text()
+    finally:
+        tab.close()
+
+
+def test_quick_page_reflows_without_clipping_or_recreating_unchanged_chips(qapp, tmp_path):
+    tab = QuickAssistTab(stats_root=tmp_path)
+    tab.executor = SimpleNamespace(onetime_tasks=[], trigger_tasks=[_make_fake_resident_task()])
+    try:
+        tab.resize(520, 680)
+        tab.show()
+        qapp.processEvents()
+        assert tab.view.width() <= tab.viewport().width()
+        assert tab.kpi_market.y() > tab.kpi_day.y()
+        chip = tab._preview_chips[0]
+        tab._refresh_dynamic_state()
+        assert tab._preview_chips[0] is chip
+        tab.resize(1080, 780)
+        qapp.processEvents()
+        assert tab.kpi_market.y() == tab.kpi_day.y()
+        assert all(not button.isEnabled() for _, button, _ in tab._quick_buttons)
+    finally:
+        tab.close()
+
+
 def test_quick_assist_tab_syncs_resident_task_and_today_stats(qapp, tmp_path):
     """验证快捷辅助页签的分组开关、总开关、默认重置与今日渔获 KPI 联动。"""
     tr = FishingSessionTracker("coastal", root=tmp_path, min_flush_interval_s=0.0)
@@ -83,6 +143,23 @@ def test_quick_assist_tab_syncs_resident_task_and_today_stats(qapp, tmp_path):
     assert resident.enabled is False
     assert all(resident.config[spec.key] is False for spec in ASSIST_ITEMS)
     tab.close()
+
+
+def test_fishing_report_keeps_month_and_filters_visible_in_narrow_window(qapp, tmp_path):
+    tab = FishingReportTab(stats_root=tmp_path)
+    try:
+        tab.resize(520, 640)
+        tab.show()
+        for key in ("daily", "overview"):
+            tab.view_tabs.set_current(key)
+            qapp.processEvents()
+            assert tab.view.width() <= tab.viewport().width()
+        tab.resize(1120, 760)
+        tab.view_tabs.set_current("daily")
+        qapp.processEvents()
+        assert tab.cal_card.x() < tab.day_detail_card.x()
+    finally:
+        tab.close()
 
 
 def test_fishing_report_tab_renders_daily_and_overview_filters(qapp, tmp_path):

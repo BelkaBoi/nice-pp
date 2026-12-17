@@ -2,7 +2,7 @@
 
 from ctypes import wintypes
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 import win32con
@@ -30,7 +30,6 @@ def _make_interaction():
     pp._mouse_blocker = MagicMock()
     pp._mouse_blocker.start.return_value = True
     pp._mouse_blocker.consume_accum_delta.return_value = (0, 0)
-    pp.yield_user_input = False
     pp.check_clickable_work_area = False
     return pp
 
@@ -74,6 +73,17 @@ def test_mouse_blocker_allows_injected_accumulates_motion_and_respects_lease():
     blocker._lease_deadline = 1.0
     with patch("src.interaction.mouse_blocker.time.monotonic", return_value=2.0):
         assert blocker._should_block(win32con.WM_MOUSEMOVE, physical_move) is False
+
+
+def test_text_stops_at_first_failed_character():
+    pp = _make_interaction()
+    with (
+        patch.object(pp, "_target_hwnd", return_value=123456),
+        patch.object(pp, "_target_stable", return_value=True),
+        patch("src.interaction.pp_interaction.post_window_message", return_value=False) as post,
+    ):
+        assert pp.input_text("TEST", activate=False) is False
+        post.assert_called_once_with(123456, win32con.WM_CHAR, ord("T"), 0)
 
 
 def test_bg_click_borrows_and_restores_cursor_with_motion_replay():
@@ -127,6 +137,22 @@ def test_bg_click_skips_when_outside_clickable_work_area():
     mock_send.assert_not_called()
 
 
+def test_failed_button_delivery_is_not_a_click_or_a_held_input():
+    pp = _make_interaction()
+    with (
+        patch("src.interaction.pp_interaction.is_valid_window", return_value=True),
+        patch("src.interaction.pp_interaction.wake_background_window", return_value=True),
+        patch("src.interaction.pp_interaction.client_to_screen", return_value=(100, 80)),
+        patch("src.interaction.pp_interaction.post_window_message", side_effect=[True, False, True]) as post,
+        patch("src.interaction.pp_interaction.send_window_message", return_value=False),
+        patch("src.interaction.pp_interaction.time.sleep"),
+    ):
+        assert not pp.click(move=False)
+        assert post.call_count == 2
+        assert not pp.mouse_down(move=False)
+        assert not pp.mouse_up()
+
+
 def test_bg_click_without_move_does_not_touch_cursor():
     pp = _make_interaction()
     posted = []
@@ -171,6 +197,32 @@ def test_scroll_sends_screen_coords_in_wm_mousewheel():
 
     assert len(wheel_lparams) == 3
     assert all(lp == make_lparam(1280, 817) for lp in wheel_lparams)
+
+
+@pytest.mark.parametrize("action", ["scroll", "swipe"])
+def test_failed_pointer_movement_stops_and_releases_only_owned_drag(action):
+    pp = _make_interaction()
+    with (
+        patch.object(pp, "_target_hwnd", return_value=123456),
+        patch.object(pp, "_target_stable", return_value=True),
+        patch.object(pp, "_borrowed_cursor"),
+        patch.object(pp, "_move_cursor_tracked"),
+        patch("src.interaction.pp_interaction.wake_background_window", return_value=True),
+        patch("src.interaction.pp_interaction.client_to_screen", side_effect=lambda h, x, y: (x, y)),
+        patch("src.interaction.pp_interaction.send_window_message") as send,
+        patch("src.interaction.pp_interaction.time.sleep"),
+    ):
+        if action == "scroll":
+            send.side_effect = [True, False]
+            assert pp.scroll_delta(10, 10, steps=4) is False
+            assert send.call_count == 2
+        else:
+            send.side_effect = [True, False]
+            assert pp.swipe(10, 10, 100, 200) is False
+            assert send.call_count == 2
+            send.side_effect = [True, True, False, True]
+            assert pp.swipe(10, 10, 100, 200) is False
+            assert send.call_args.args[1] == win32con.WM_LBUTTONUP
 
 
 def test_operate_nested_restores_cursor_once():
@@ -222,6 +274,29 @@ def test_move_relative_alias_forwards_to_move_mouse_relative():
 
 
 
+@pytest.mark.parametrize("cleanup", [True, False])
+@pytest.mark.parametrize("next_hwnd", [0, 777])
+def test_background_key_release_stays_on_original_window(cleanup, next_hwnd):
+    pp = _make_interaction()
+    hwnd = [333]
+    with (
+        patch.object(pp, "_target_hwnd", side_effect=lambda: hwnd[0]),
+        patch.object(pp, "_target_stable", return_value=True),
+        patch("src.interaction.pp_interaction.is_valid_window", side_effect=bool),
+        patch("src.interaction.pp_interaction.is_foreground", return_value=True),
+        patch("src.interaction.pp_interaction.post_window_message", return_value=True) as post,
+        patch("src.interaction.pp_interaction.unclip_cursor_if_background"),
+    ):
+        assert pp.send_key_down("e", foreground=False)
+        hwnd[0] = next_hwnd
+        if cleanup:
+            pp.release_all()
+        else:
+            assert pp.send_key_up("e", foreground=False)
+        assert [c.args[0] for c in post.call_args_list if c.args[1] == win32con.WM_KEYUP] == [333]
+        assert not pp.send_key_up("e", foreground=False)
+
+
 def test_release_all_clears_held_keys_and_mouse():
     pp = _make_interaction()
     pp._pressed_fg_vks[ord("W")] = 1
@@ -252,9 +327,8 @@ def test_release_all_clears_held_keys_and_mouse():
     assert not pp._held_mouse_buttons
 
 
-def test_foreground_keyboard_yields_idle_and_restores_focus():
+def test_foreground_key_requests_focus_without_yielding_and_restores():
     pp = _make_interaction()
-    pp.yield_user_input = True
     events = []
     foreground = [99999]
 
@@ -265,7 +339,6 @@ def test_foreground_keyboard_yields_idle_and_restores_focus():
     with (
         patch("src.interaction.pp_interaction.is_valid_window", return_value=True),
         patch("src.interaction.pp_interaction.is_foreground", side_effect=lambda h: foreground[0] == h),
-        patch("src.interaction.pp_interaction.yield_for_user_idle", return_value=True) as mock_yield,
         patch("src.interaction.pp_interaction.activate_window", side_effect=activate) as mock_activate,
         patch(
             "src.interaction.pp_interaction.send_scancode_key",
@@ -283,22 +356,38 @@ def test_foreground_keyboard_yields_idle_and_restores_focus():
 
         assert pp.send_key("esc", restore_focus=True) is True
 
-    mock_yield.assert_called_once()
     assert events == [(win32con.VK_ESCAPE, False), (win32con.VK_ESCAPE, True)]
     assert [c.args[0] for c in mock_activate.call_args_list] == [123456, 99999]
     cursor.assert_called_once_with(25, 35)
+
+
+def test_camera_move_ignores_user_activity_and_requests_focus_immediately():
+    """用户活动不应再阻止相对视角动作申请真实前台。"""
+    pp = _make_interaction()
+    with (
+        patch.object(pp, "_target_hwnd", return_value=123456),
+        patch("src.interaction.pp_interaction.is_foreground", side_effect=[False, True, True, True, True]),
+        patch("src.interaction.pp_interaction.win32gui.GetForegroundWindow", return_value=99999),
+        patch("src.interaction.pp_interaction.get_cursor_pos", return_value=(25, 35)),
+        patch("src.interaction.pp_interaction.is_valid_window", return_value=True),
+        patch("src.interaction.pp_interaction.send_mouse_relative", return_value=True) as send,
+        patch("src.interaction.pp_interaction.activate_window", return_value=True) as activate,
+        patch("src.interaction.pp_interaction.set_cursor_pos"),
+        patch("src.interaction.pp_interaction.unclip_cursor_if_background"),
+    ):
+        assert pp.move_mouse_relative(12, -8) is True
+    send.assert_called_once_with(12, -8, steps=5, delay=0.005)
+    activate.assert_called_once_with(99999, timeout=0.3)
 
 
 @pytest.mark.parametrize("fail_input", [False, True])
 def test_camera_move_returns_borrowed_focus_and_cursor_even_on_failure(fail_input):
     """普通桌面相对视角动作借焦后必须归还，失败路径也不能留下游戏前台。"""
     pp = _make_interaction()
-    pp.yield_user_input = True
     with (
         patch.object(pp, "_target_hwnd", return_value=123456),
         patch.object(pp, "ensure_foreground", return_value=True),
-        patch("src.interaction.pp_interaction.is_foreground", side_effect=[False, True]),
-        patch("src.interaction.pp_interaction.yield_for_user_idle", return_value=True) as idle,
+        patch("src.interaction.pp_interaction.is_foreground", side_effect=[False, True, True, True, True]),
         patch("src.interaction.pp_interaction.win32gui.GetForegroundWindow", return_value=99999),
         patch("src.interaction.pp_interaction.get_cursor_pos", return_value=(25, 35)),
         patch("src.interaction.pp_interaction.is_valid_window", return_value=True),
@@ -313,7 +402,6 @@ def test_camera_move_returns_borrowed_focus_and_cursor_even_on_failure(fail_inpu
                 pp.move_mouse_relative(12, -8)
         else:
             assert pp.move_mouse_relative(12, -8) is True
-    idle.assert_called_once_with(hwnd=123456)
     activate.assert_called_once_with(99999, timeout=0.3)
     unclip.assert_called_once_with(123456)
     cursor.assert_called_once_with(25, 35)
@@ -322,11 +410,10 @@ def test_camera_move_returns_borrowed_focus_and_cursor_even_on_failure(fail_inpu
 def test_camera_move_preserves_users_new_foreground_selection():
     """用户在借焦期间切走后，不再归还旧焦点或覆盖用户当前光标。"""
     pp = _make_interaction()
-    pp.yield_user_input = False
     with (
         patch.object(pp, "_target_hwnd", return_value=123456),
         patch.object(pp, "ensure_foreground", return_value=True),
-        patch("src.interaction.pp_interaction.is_foreground", side_effect=[False, False]),
+        patch("src.interaction.pp_interaction.is_foreground", side_effect=[False, True, False]),
         patch("src.interaction.pp_interaction.win32gui.GetForegroundWindow", return_value=99999),
         patch("src.interaction.pp_interaction.get_cursor_pos", return_value=(25, 35)),
         patch("src.interaction.pp_interaction.send_mouse_relative", return_value=True),
@@ -336,6 +423,83 @@ def test_camera_move_preserves_users_new_foreground_selection():
         assert pp.move_mouse_relative(12, -8) is True
     activate.assert_not_called()
     cursor.assert_not_called()
+
+
+def test_explicit_background_key_never_requests_focus():
+    """foreground=False 保持纯后台语义，即使按键本身通常需要真实焦点。"""
+    pp = _make_interaction()
+    events = []
+    with (
+        patch.object(pp, "_target_hwnd", return_value=123456),
+        patch("src.interaction.pp_interaction.is_valid_window", return_value=True),
+        patch("src.interaction.pp_interaction.is_foreground", return_value=False),
+        patch.object(pp, "ensure_foreground", side_effect=AssertionError("不能置前")),
+        patch("src.interaction.pp_interaction.send_scancode_key", side_effect=AssertionError("不能发扫描码")),
+        patch(
+            "src.interaction.pp_interaction.post_window_message",
+            side_effect=lambda h, msg, wparam=0, lparam=0: events.append((msg, wparam)) or True,
+        ),
+        patch("src.interaction.pp_interaction.time.sleep"),
+    ):
+        assert pp.send_key("esc", foreground=False) is True
+    assert events == [
+        (win32con.WM_ACTIVATE, win32con.WA_ACTIVE),
+        (win32con.WM_SETFOCUS, 0),
+        (win32con.WM_KEYDOWN, win32con.VK_ESCAPE),
+        (win32con.WM_KEYUP, win32con.VK_ESCAPE),
+    ]
+
+
+def test_prepare_hook_only_foregrounds_explicit_foreground_task():
+    """框架首帧前的 on_run 只识别明确标记的前台任务。"""
+    pp = _make_interaction()
+    executor = SimpleNamespace(current_task=SimpleNamespace(requires_foreground_input=False))
+    pp.hwnd_window.device_manager = SimpleNamespace(executor=executor)
+
+    with patch.object(pp, "ensure_foreground", side_effect=AssertionError("普通任务不能置前")):
+        pp.on_run()
+
+    executor.current_task = SimpleNamespace(requires_foreground_input=True, restore_focus_after_run=False)
+    with (
+        patch.object(pp, "_target_hwnd", return_value=123456),
+        patch("src.interaction.pp_interaction.is_foreground", return_value=False),
+        patch("src.interaction.pp_interaction.win32gui.GetForegroundWindow", return_value=99999),
+        patch("src.interaction.pp_interaction.get_cursor_pos", return_value=(25, 35)),
+        patch.object(pp, "ensure_foreground", return_value=True) as ensure,
+    ):
+        pp.on_run()
+
+    ensure.assert_called_once_with()
+    assert pp._foreground_scope_active is True
+    assert pp._foreground_scope_origin == (99999, (25, 35))
+    assert pp._foreground_scope_restore is False
+
+
+def test_foreground_scope_keeps_game_focus_until_task_exit():
+    """前台任务范围内动作不来回切焦，退出时统一释放并可选还焦。"""
+    pp = _make_interaction()
+    pp._foreground_scope_active = True
+    pp._foreground_scope_origin = (99999, (25, 35))
+    with (
+        patch.object(pp, "_target_hwnd", return_value=123456),
+        patch("src.interaction.pp_interaction.is_foreground", return_value=True),
+        patch("src.interaction.pp_interaction.is_valid_window", return_value=True),
+        patch.object(pp, "ensure_foreground", side_effect=AssertionError("范围内无需重复置前")),
+        patch("src.interaction.pp_interaction.send_mouse_relative", return_value=True) as send,
+        patch("src.interaction.pp_interaction.activate_window", return_value=True) as activate,
+        patch("src.interaction.pp_interaction.unclip_cursor_if_background") as unclip,
+        patch("src.interaction.pp_interaction.set_cursor_pos") as cursor,
+        patch("src.interaction.pp_interaction.send_scancode_key", return_value=True),
+        patch("src.interaction.pp_interaction.post_window_message", return_value=True),
+    ):
+        assert pp.move_mouse_relative(10, 5) is True
+        pp.end_foreground_scope()
+
+    send.assert_called_once_with(10, 5, steps=5, delay=0.005)
+    activate.assert_called_once_with(99999, timeout=0.3)
+    assert unclip.call_args_list == [call(123456), call(123456)]
+    cursor.assert_called_once_with(25, 35)
+    assert pp._foreground_scope_active is False
 
 
 @pytest.mark.parametrize("finish", ["keyup", "release_all", "failed", "exception", "user_switch"])
@@ -390,3 +554,47 @@ def test_held_raw_keys_return_borrowed_focus_on_all_exit_paths(finish):
         cursor.assert_not_called()
     else:
         cursor.assert_called_once_with(25, 35)
+
+
+def test_framework_send_key_defaults_to_restoring_focus():
+    pp = _make_interaction()
+
+    with (
+        patch.object(pp, "send_key_down", return_value=True) as key_down,
+        patch.object(pp, "send_key_up", return_value=True) as key_up,
+        patch("src.interaction.pp_interaction.time.sleep"),
+    ):
+        assert pp.send_key("esc") is True
+
+    key_down.assert_called_once_with("esc", foreground=True, restore_focus=True)
+    key_up.assert_called_once_with("esc", foreground=True)
+
+
+def test_mouse_actions_return_false_when_target_guards_reject_input():
+    pp = _make_interaction()
+
+    with (
+        patch.object(pp, "_target_hwnd", return_value=0),
+        patch("src.interaction.pp_interaction.send_window_message") as send,
+        patch("src.interaction.pp_interaction.post_window_message") as post,
+    ):
+        assert pp.click() is False
+        assert pp.mouse_down() is False
+        assert pp.mouse_up() is False
+
+    send.assert_not_called()
+    post.assert_not_called()
+    assert not pp._held_mouse_buttons
+    assert not pp._held_mouse_hwnds
+
+
+def test_desktop_backend_refuses_stale_hwnd_when_switching_to_child():
+    pp = _make_interaction()
+    pp.hwnd_window.device_manager = SimpleNamespace(uses_child_session=lambda: True)
+    with (
+        patch("src.interaction.pp_interaction.is_valid_window", return_value=True),
+        patch("src.interaction.pp_interaction.is_foreground", return_value=True),
+        patch("src.interaction.pp_interaction.post_window_message", return_value=True) as post,
+    ):
+        assert not pp.send_key_down("e", foreground=False)
+        post.assert_not_called()

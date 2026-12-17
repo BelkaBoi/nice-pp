@@ -138,3 +138,15 @@ def test_account_state_redeem_codes_and_terminal_messages(tmp_path):
     assert is_terminal_redeem_message("该兑换码已被使用过") is True
     assert is_terminal_redeem_message("兑换码已过期") is True
     assert is_terminal_redeem_message("网络波动，请稍后再试") is False
+
+
+def test_assist_catch_is_complete_without_explicit_task_shutdown(tmp_path, monkeypatch):
+    monkeypatch.delenv("OK_PP_FISHING_STATS", raising=False)
+    tracker = FishingSessionTracker("assist", root=tmp_path)
+    for n in (1, 2):
+        tracker.record_catch("鲑鱼", casts=n)
+        doc = load_fishing_stats(root=tmp_path)
+        [row] = doc["days"][tracker.day_key]["sessions"]
+        assert row["status"] == "completed"
+        assert row["ended_at"]
+        assert row["catches"] == doc["totals"]["total_catches"] == n

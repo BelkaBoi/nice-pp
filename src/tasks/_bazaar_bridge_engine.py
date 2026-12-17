@@ -37,6 +37,7 @@ from src.runtime.pp_runtime import KeyBinding as Binding
 from src.runtime.pp_runtime import PPInputAdapter as ForegroundInput
 from src.runtime.pp_runtime import PPRuntime as Runtime
 from src.runtime.task_clock import task_time
+from src.tasks.fishing_cast import observe_cast
 from src.vision.bazaar_fishing_vision import (
     BAZAAR_RED_LINE_ROI,
     BazaarBridgeLocalizer,
@@ -68,7 +69,6 @@ from src.vision.fishing_vision import (
     CENTER_TOAST_ROI,
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
-    REJECT_CAST_KEYWORDS,
     BiteHit,
     FishingVision,
     dismiss_fishing_blocking_popup,
@@ -765,33 +765,12 @@ class BazaarBridgeFishingEngine:
         detect_reticle=None,
     ) -> tuple[str, np.ndarray | None]:
         """Confirm cast and reel in, returning a frame when recovery or recasting is possible."""
-        cast_confirm_deadline = task_time.monotonic() + 2.2
-        cast_confirmed = not vision.tool_tab_ready
-        exhausted_toast = False
-        check_frame = runtime.capture()
-        while task_time.monotonic() < cast_confirm_deadline and not runtime.stopped:
-            runtime.sleep(0.12)
-            check_frame = runtime.capture()
-            if vision.tool_tab_ready and not vision.is_tool_visible(check_frame):
-                if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
-                    exhausted_toast = True
-                else:
-                    cast_confirmed = True
-                break
+        cast_state, check_frame = observe_cast(runtime, vision)
+        if cast_state in ("stopped", "stamina"):
+            return cast_state, check_frame
 
-        if runtime.stopped:
-            return ("stopped", None)
-
-        if not exhausted_toast and not cast_confirmed:
-            check_frame = runtime.capture()
-            if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
-                exhausted_toast = True
-
-        if exhausted_toast:
-            return ("stamina", check_frame)
-
-        if not cast_confirmed:
-            if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
+        if cast_state in ("rejected", "unconfirmed"):
+            if cast_state == "rejected":
                 runtime.log("This cast reports being too far from the water; rescanning the canal for fish.", detail=True)
             else:
                 runtime.log(f"Cast #{cast_idx} did not confirm water entry; continuing patrol.", detail=True)
@@ -1656,6 +1635,7 @@ class BazaarBridgeFishingEngine:
         crossings = 0
         avoided_spots = 0
         pose_lost_failure = False
+        completed = False
         harvest_counts: Counter[str] = Counter()
         spot_stats: Counter[str] = Counter()
         stats_tracker = FishingSessionTracker(
@@ -1824,6 +1804,7 @@ class BazaarBridgeFishingEngine:
                     break
                 crossings += 1
                 bank_idx += 1
+            completed = max_catches > 0 and catches >= max_catches and not pose_lost_failure and not runtime.stopped
         except RuntimeError:
             # Temporary capture/input backend failure (ChildSession reconnect, minimized
             # window, alt-tab). Release held keys and fail the session cleanly instead of
@@ -1832,13 +1813,11 @@ class BazaarBridgeFishingEngine:
             runtime.log("Game capture/input backend disconnected during Bazaar Bridge Auto-Fishing; stopped safely.")
             return False
         finally:
+            self._safe_release(adapter)
+            reason = "Bridge pose lost" if pose_lost_failure else "Bazaar Bridge Auto-Fishing interrupted early"
             stats_tracker.finish(
-                status="stopped" if runtime.stopped else ("interrupted" if pose_lost_failure else "completed"),
-                stop_reason=(
-                    "Manual stop"
-                    if runtime.stopped
-                    else ("Bridge pose lost" if pose_lost_failure else "")
-                ),
+                status="stopped" if runtime.stopped else "completed" if completed else "interrupted",
+                stop_reason="Manual stop" if runtime.stopped else "" if completed else reason,
                 casts=casts,
                 catches=catches,
                 gold_catches=int(spot_stats["gold_catches"]),
@@ -1853,8 +1832,6 @@ class BazaarBridgeFishingEngine:
                 },
             )
 
-            self._safe_release(adapter)
-
         eat_summary = f", auto-eat {eats} times" if eats > 0 else ""
         cross_summary = f", bridge crossings {crossings} times" if crossings > 0 else ""
         avoid_summary = f", competition yields {avoided_spots} times" if avoided_spots > 0 else ""
@@ -1867,7 +1844,4 @@ class BazaarBridgeFishingEngine:
         runtime.log(
             f"Galactic Bazaar Bridge Auto-Fishing finished: casts {casts}, catches {catches} fish{cross_summary}{avoid_summary}{eat_summary}{harvest_note}."
         )
-        return not pose_lost_failure
-
-
-
+        return completed

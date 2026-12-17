@@ -18,8 +18,6 @@ logger = Logger.get_logger(__name__)
 MAP_VIEWPORT_ROI: tuple[int, int, int, int] = (96, 30, 899, 485)
 MAP_OCR_ROI: tuple[int, int, int, int] = (0, 55, 1280, 500)
 OVERHEAD_NAME_ROI: tuple[int, int, int, int] = (540, 240, 200, 150)
-HOME_BTN_ROI_1280: tuple[int, int, int, int] = (847, 17, 43, 46)
-HOME_BTN_RING_1280: tuple[int, int, int, int] = (820, 5, 95, 80)
 HOME_OCR_ROI_1280: tuple[int, int, int, int] = (820, 5, 160, 80)
 MAP_NAME_TO_FEET_DY: float = 32.0
 VIEWPORT_MOVE_MAD_MIN: float = 1.5
@@ -147,29 +145,11 @@ def _safe_ocr(runtime: Any, roi: tuple[int, int, int, int], frame: np.ndarray | 
     return tuple(ocr_fn(roi=roi, frame=frame) or ())
 
 
-def _orange_home_mask(patch: np.ndarray) -> np.ndarray:
-    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
-    return (hsv[:, :, 0] >= 11) & (hsv[:, :, 0] <= 28) & (hsv[:, :, 1] >= 85) & (hsv[:, :, 2] >= 175)
-
-
 def is_star_sea_island(bgr: np.ndarray | None, *, runtime: Any | None = None) -> bool:
-    """识别星海航行岛右上角「回家」橙黄按钮，避免在星海岛误走主星球地图返海。"""
-    if bgr is not None and getattr(bgr, "ndim", 0) == 3 and bgr.shape[2] >= 3 and bgr.shape[0] >= 180 and bgr.shape[1] >= 320:
-        h, w = bgr.shape[:2]
-        x0, y0, x1, y1 = _scale_roi(HOME_BTN_ROI_1280, w, h)
-        bx0, by0, bx1, by1 = _scale_roi(HOME_BTN_RING_1280, w, h)
-        mask = _orange_home_mask(bgr[y0:y1, x0:x1])
-        area = int(mask.size)
-        if area > 0 and float(np.mean(mask)) >= 0.22:
-            n_cc, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
-            max_cc = int(stats[1:, cv2.CC_STAT_AREA].max()) if n_cc > 1 else 0
-            if (max_cc / float(area)) >= 0.14:
-                rhit = _orange_home_mask(bgr[by0:by1, bx0:bx1])
-                if max(0, int(np.count_nonzero(rhit)) - int(np.count_nonzero(mask))) / float(max(1, rhit.size - area)) <= 0.08:
-                    return True
+    """以「回家」文字确认星海航行岛，避免同色的街市离开图标或场景物体误触发。"""
     find_fn = getattr(runtime, "find_text", None) if runtime is not None else None
     if bgr is not None and callable(find_fn):
-        return find_fn(("回家", "Home", "Return Home", "Go Home"), roi=HOME_OCR_ROI_1280, frame=bgr) is not None
+        return find_fn(("回家", "Home", "Return Home", "Go Home"), roi=HOME_OCR_ROI_1280, frame=bgr, exact=True) is not None
     return False
 
 

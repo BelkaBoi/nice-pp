@@ -7,6 +7,7 @@
 import os
 
 from ok import ConfigOption
+from ok.child_session import win_api
 
 from src.core.game_locator import DEFAULT_GOOGLE_PLAY_URI, calculate_pc_exe_path
 from src.interaction import PPInteraction
@@ -17,6 +18,13 @@ version = "0.1.4"
 GAME_EXE = "PetitPlanet.exe"
 GAME_HWND_CLASS = "UnityWndClass"
 REPO_URL = "https://github.com/BelkaBoi/nice-pp"
+
+
+def _windows_interaction() -> list[type[PPInteraction] | str]:
+    """仅向运行在 ChildSession 内的进程声明 Pynput，维持宿主的交互约束。"""
+    in_child_session, _ = win_api.in_child_session()
+    return ["Pynput"] if in_child_session else [PPInteraction]
+
 
 game_key_option = ConfigOption(
     "Game Keys",
@@ -101,7 +109,7 @@ launch_option = ConfigOption(
     },
     description="Controls whether the game is launched through Google Play Games and the Petit Planet official launcher",
     config_description={
-        "Launch Mode": "Auto Detect reads the game channel: Google Play uses the URI to wake its launcher; otherwise the official launcher is preferred",
+        "Launch Mode": "Detects the channel from Windows installation records. Google Play builds use the registered URI first; other builds prefer the official launcher. Choose manually if detection is inaccurate",
         "Google Play URI": "Google Play Games on PC launch URI (usually no changes needed)",
         "Launch Wait Timeout (sec)": "Maximum wait for the launcher and game window (extended automatically during updates)",
     },
@@ -143,8 +151,8 @@ config = {
         "calculate_pc_exe_path": calculate_pc_exe_path,
         # 关闭 StartController 直起 PetitPlanet.exe，交由 LauncherTask 按渠道通过启动器合法拉起
         "start_exe": False,
-        # 非 ChildSession 走 PPInteraction 无感后台；ChildSession 内自动切 Pynput 置顶
-        "interaction": [PPInteraction],
+        # 框架只在应用声明可用时选择 Pynput。宿主控 ChildSession 由框架配对远程代理。
+        "interaction": _windows_interaction(),
         # WGC 后台被遮挡可稳定截满 16:9 画面，失败时回退 BitBlt_RenderFull
         "capture_method": ["WGC", "BitBlt_RenderFull"],
         "check_hdr": False,

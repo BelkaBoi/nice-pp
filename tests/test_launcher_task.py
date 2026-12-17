@@ -414,6 +414,48 @@ def test_launcher_task_google_play_full_flow_never_hijacks_device_manager():
     mock_comm.adb_devices.emit.assert_called_once_with(True)
 
 
+def test_launcher_running_takes_priority_over_earlier_start_text():
+    task, _, _, _ = _make_bare_launcher_task()
+    task._find_game_window = MagicMock(side_effect=[None, {"hwnd": 300}])
+    task.ocr = MagicMock(return_value=[SimpleNamespace(name="开始游戏"), SimpleNamespace(name="运行中")])
+    task._pause_aware_wait = MagicMock()
+    task._click_launcher_box = MagicMock()
+    with patch("src.tasks.LauncherTask.capture_window_client_bgr", return_value=np.zeros((720, 1280, 3))):
+        task._drive_launcher_to_start_game({"hwnd": 200}, timeout=10)
+    task._click_launcher_box.assert_not_called()
+
+
+def test_remote_game_window_matches_localized_or_spaced_titles_only_for_unity():
+    client = MagicMock()
+    for title in ("Petit Planet", "星布谷地", "PetitPlanet"):
+        client.call.return_value = {"windows": [{"class": GAME_HWND_CLASS, "title": title}]}
+        assert LauncherTask._agent_has_game_window(client)
+    client.call.return_value = {"windows": [
+        {"class": "Qt", "title": "Petit Planet"},
+        {"class": GAME_HWND_CLASS, "title": "Unrelated"},
+    ]}
+    assert not LauncherTask._agent_has_game_window(client)
+
+
+def test_launcher_click_rejection_aborts_dependent_actions():
+    task, _, _, _ = _make_bare_launcher_task()
+    with (
+        patch("src.tasks.LauncherTask._get_client_size", return_value=(1920, 1080)),
+        patch("src.tasks.LauncherTask.click_window_bg", return_value=False),
+        pytest.raises(TaskDisabledException, match="click"),
+    ):
+        task._click_launcher_box({"hwnd": 200}, SimpleNamespace(center=lambda: (800, 450)))
+
+
+def test_remote_launcher_rejects_failed_front_before_click():
+    task, _, _, _ = _make_bare_launcher_task(uses_child_session=True)
+    client = MagicMock()
+    client.call.return_value = {"ok": False}
+    with pytest.raises(TaskDisabledException, match="foreground"):
+        task._click_remote_launcher(client, 800, 450)
+    client.call.assert_called_once_with("front")
+
+
 def test_launcher_task_scales_box_coords_when_frame_and_client_sizes_differ():
     task, _, _, _ = _make_bare_launcher_task()
     box = SimpleNamespace(name="开始游戏", center=lambda: (800, 450))
@@ -475,6 +517,14 @@ def test_launcher_task_preflight_guard_prevents_pynput_deadlock_before_launch():
     assert executor.next_frame(time_out=4) is None
     orig_next_frame.assert_not_called()
 
+    # 重载替换了任务实例，旧实例不应被守卫闭包永久持有。
+    executor.current_task = LauncherTask.__new__(LauncherTask)
+    assert executor.next_frame(time_out=4) is None
+    from src.tasks.CloseGameTask import CloseGameTask
+
+    executor.current_task = CloseGameTask.__new__(CloseGameTask)
+    assert executor.next_frame(time_out=4) is None
+
     # 其他任务运行或捕获就绪后，完整透传原始 next_frame
     executor.current_task = object()
     assert executor.next_frame(time_out=4) == "real_frame"
@@ -504,7 +554,7 @@ def test_launcher_task_recovers_oversized_window_and_unpauses_executor():
     executor.paused = True
     executor.start = MagicMock()
 
-    with patch("src.tasks.LauncherTask.win32gui.IsIconic", return_value=False):
+    with patch("src.tasks.LauncherTask.is_minimized", return_value=False):
         task._recover_oversized_window()
 
     dm.hwnd_window.try_resize_to.assert_called_once_with([(1920, 1080), (1600, 900), (1280, 720)])
@@ -653,6 +703,36 @@ def test_launcher_task_enter_game_full_flow_with_updating_and_popup():
     task.info_set.assert_any_call("Current Phase", "Entered Game")
 
 
+def test_launcher_task_enter_game_presses_interact_key_on_intro_dialogue():
+    """每日播报遮住世界 HUD 时，进游任务必须按交互键推进而不是空等到超时。"""
+    task, _, _, _ = _make_bare_launcher_task(connected=True)
+    fake_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    task.next_frame = MagicMock(return_value=fake_frame)
+    task.click_box = MagicMock()
+    task.press = MagicMock()
+    task.ocr = MagicMock(return_value=[])
+
+    # 前 3 帧为开场播报（深色气泡 + 继续图标），之后连续两帧命中大世界 HUD
+    task._has_intro_dialogue = MagicMock(side_effect=[True, True, True, False, False])
+    world_seq = iter([False, False, False, True, True])
+    task._is_in_game_world = MagicMock(side_effect=lambda _f=None: next(world_seq, True))
+
+    now_box = [0.0]
+
+    def _next_frame():
+        now_box[0] += 0.5
+        return fake_frame
+
+    task.next_frame = MagicMock(side_effect=_next_frame)
+    task.active_time = MagicMock(side_effect=lambda: now_box[0])
+
+    assert task._enter_game(timeout=30.0) is True
+    assert task.press.call_count == 3
+    task.press.assert_called_with("Interact", after_sleep=0.04)
+    # 进游阶段绝不代替玩家点选分支
+    task.click_box.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("ocr_text", "expected_msg"),
     [
@@ -794,6 +874,19 @@ def test_start_dependency_tracks_binding_across_stop_restart_and_disconnect(chil
         assert controller.do_start(business)
         assert queue == [task, business]
 
+        from src.tasks.CloseGameTask import CloseGameTask
+
+        close = CloseGameTask.__new__(CloseGameTask)
+        close._enabled = False
+        task._app = SimpleNamespace(start_controller=controller)
+        executor.get_all_tasks = lambda: [task, close, business]
+        queue.clear()
+        assert controller.do_start(close)
+        assert queue == [close]
+        queue.clear()
+        assert controller.do_start(business)
+        assert queue == [task, business]
+
 
 def test_existing_desktop_game_does_not_wait_for_world_or_change_current_cooking_ui():
     task, _, _, _ = _make_bare_launcher_task()
@@ -926,7 +1019,9 @@ def test_attach_rejects_disconnect_during_first_frame_capture(child_session):
     clock = iter(i * 0.1 for i in range(1000))
     task.active_time = MagicMock(side_effect=lambda: next(clock))
     client = SimpleNamespace(
-        try_call=MagicMock(return_value={"exists": True, "width": 1920, "height": 1080}),
+        try_call=MagicMock(
+            side_effect=lambda cmd: {"ok": True} if cmd == "front" else {"exists": True, "width": 1920, "height": 1080}
+        ),
     )
 
     def disconnect():

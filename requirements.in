@@ -1,4 +1,4 @@
-ok-script
+ok-script>=3.0.26
 OpenCC
 onnxocr-ppocrv5
 openvino

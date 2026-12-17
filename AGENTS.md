@@ -4,18 +4,21 @@
 
 ## 1. 项目定位与安全红线
 
-- **项目目标**：`ok-pp` 是基于 `ok-script` 的《星布谷地》（Petit Planet）Windows 桌面自动化脚本，支持 **ChildSession 隔离后台运行** 与 **非 ChildSession 普通桌面无感后台运行**。
+- **项目目标**：`ok-pp` 是基于 `ok-script` 的《星布谷地》（Petit Planet）Windows 桌面自动化脚本，支持 **ChildSession 隔离运行** 与 **普通桌面后台识别、必要动作置前**。
 - **技术边界**：仅通过屏幕图像采集与 Windows 标准窗口/输入接口交互；**严禁**进程注入、Hook 游戏内存、读取或修改游戏文件、绕过反作弊或 UAC 安全控制。
 - **安全与脱敏红线**：
   - 严禁将个人本机绝对路径（含用户名、个人盘符游戏安装目录）、游戏账号/UID、密码、MCP Bearer Token、Webhook 密钥提交到仓库或写入公开文档/日志示例。
   - 运行期生成的 `configs/`、`logs/`、`screenshots/`、`user_data/`、`cache/` 均已列入 `.gitignore`，严禁强制追踪。
-  - 游戏路径必须通过 `src/core/game_locator.py`（环境变量、运行进程、UserAssist、注册表、启动器配置）动态发现，禁止硬编码本机路径。
+  - 游戏路径必须通过 `src/core/game_locator.py`（环境变量、运行进程、UserAssist、注册表、启动器配置）动态发现，禁止硬编码本机路径。渠道识别只使用同一安装的 Windows 注册信息和协议注册状态，不解析客户端目录里的配置或清单。
 
 ## 2. 运行环境与标准命令
 
 存在仓库虚拟环境时，一律直接使用 `.\.venv\Scripts\python.exe`，禁止退回全局 Python。Windows PowerShell 5.1 下勿使用 `&&`。
 
 ```powershell
+# 完整检查，依次执行 Ruff、pytest、compileall 与 git diff --check
+.\.venv\Scripts\python.exe scripts\check.py
+
 # 单元测试（零真实副作用）
 .\.venv\Scripts\python.exe -m pytest -q
 
@@ -34,8 +37,8 @@
 # 开发者 / AI Agent 专用 Headless MCP 服务（localhost + Bearer Token）
 .\.venv\Scripts\python.exe start_mcp.py
 
-# 独立无头运行单个已注册任务（兼容 ok-manager 队列调度）
-.\.venv\Scripts\python.exe -m ok run_task DailyTask --config src.config:config -e
+# 实机操作，独立运行单个已注册任务。仅需任务成功后关闭游戏时才追加 -e
+.\.venv\Scripts\python.exe -m ok run_task DailyTask --config src.config:config
 ```
 
 ## 3. ok-script 安装与持续跟进
@@ -60,15 +63,17 @@
 
 ## 5. 三模式后台与交互铁律
 
-`ok-pp` 必须同时兼容三种运行模式，业务任务代码**禁止针对单一模式写死分支**：
+`ok-pp` 必须同时兼容三种运行模式，模式判断统一调用 `src/runtime/mode.py` 的 `runtime_mode(executor)`。先判断当前进程是否在子会话内，再检查远程捕获和设备选择。切换期间即使旧的本地窗口还存在，选择远程设备后也禁止回落到宿主输入：
 
 1. **宿主控 ChildSession 模式**：用户选择 `ChildSession` 捕获方式；`hwnd_window.is_child_session == True` 且宿主侧 `hwnd == 0`，所有抓图与输入经 `ChildSessionInteraction` 转发至子会话提权 Agent。
 2. **ChildSession 内部运行模式**：`ok-pp` 本身运行于 ChildSession 中（如被 `ok-manager` 调度）；`ok-script` 自动禁用嵌套子会话并临时启用 `WGC` + `PynputInteraction(keep_on_top=True)`。
-3. **非 ChildSession 普通桌面后台模式**：`WGC`（回退 `BitBlt_RenderFull`）后台截帧 + `PPInteraction`（用户活动礼让、`WH_MOUSE_LL` 租约保护、借光标位移累积回放、工作区安全裁剪、后台消息/空闲礼让焦脉冲双通道按键）。
+3. **非 ChildSession 普通桌面后台模式**：`WGC`（回退 `BitBlt_RenderFull`）后台截帧 + `PPInteraction`（后台窗口消息、`WH_MOUSE_LL` 租约保护、借光标位移累积回放、工作区安全裁剪、按动作能力自动置前的原始输入）。任务默认后台执行，不做用户忙闲检测、空闲等待或优先级让渡。
 
 **强制约束**：
 - 所有业务任务继承 `src.tasks.BasePPTask.BasePPTask`，禁止直接继承 `ok.BaseTask`。
 - 任务内严禁直接调用 `win32gui` / `SetCursorPos` / `SendInput` / `pynput` 操控宿主机窗口；所有点击、按键、相对视角移动、置前、批量操作必须经 `BasePPTask` 提供的统一方法转发到当前 `interaction` / `hwnd`。
+- 启停窗口和任务输入分层。启动前窗口枚举放在 `src/interaction/launcher_window.py`，关闭前的目标校验放在 `src/interaction/game_window.py`。宿主控制子会话时，启停只走该会话代理。单独关闭游戏不得隐式启动游戏。
+- 只有全程依赖真实前台的任务才设置 `requires_foreground_input = True`，由统一入口在首帧前置前并在退出点还焦；普通任务不得在启动、截图、识别或等待阶段主动抢焦。仅由持有前台范围的任务负责归还焦点。
 - 任何带超时的轮询或重试必须使用 `BasePPTask.loop()`（暂停感知，基于 `self.active_time()`）或 `self.wait_until()`，**严禁**裸写 `while time.monotonic() < deadline:` 或盲目 `time.sleep()` 死等。
 
 ## 6. 模板资产与配置契约
@@ -80,6 +85,7 @@
   - **严禁**手裁运行期 PNG、篡改导出文件名，或绕过 `FeatureSet` 自建 `cv2.matchTemplate` 注册表。
 - **配置向后兼容**：
   - 持久化在 `configs/*.json` 的配置键属于用户数据。新增字段须给安全默认值；修改或废弃已有键名必须提供平滑迁移逻辑，避免静默丢失用户配置。
+  - 任务类名、注册顺序、导入路径是外部调度契约。修改启动或队列时，用框架控制器覆盖已连接、未连接、关闭、取消和重复启动场景。
   - 实验性或不稳定的触发任务默认 `_enabled: False`。
 
 ## 7. 反屎山与工程质量约束
@@ -99,5 +105,6 @@
 ## 8. AI 自动化协作与 Git 边界
 
 - **工具分工**：游戏内观察/开发/热重载/任务回归优先使用 `ok-script` MCP（`start_mcp.py` / `python -m ok mcp`）；外部桌面流程（启动器操作、验证宿主机前台焦点未被抢占、验收 GUI 控件）按需调用 `ok-use`。
+- **结果判定** 记录投递失败、目标窗口变化和业务结果。单次队列任务返回 `False` 时由基类阻止框架执行成功回调。触发任务可用 `False` 表示本次没有动作。对删除、提交和强退补反例测试，识别不清时停止，不允许凭固定坐标确认删除。
 - **证据驱动**：API 返回 `True` 或任务退出码为 0 不等于游戏业务成功；实机验证必须核查截图、焦点状态与目标 UI 的实际变化。
 - **Git 纪律**：`dev` 为日常开发分支，`main` 保持稳定发布基线；`git add` 须逐文件点名，禁止 `git add -A` 误卷入运行期产物；未经用户明确要求，不执行 `git push` 或破坏性 `git reset --hard`。

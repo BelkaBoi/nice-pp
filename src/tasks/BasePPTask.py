@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from typing import Any, Literal
+from functools import wraps
+from typing import Any
 
 from ok import BaseTask, TaskDisabledException
 
 from src.config import game_key_option
-from src.core.ok_compat import _patch_session_input
-
-RuntimeMode = Literal["child_session_host", "child_session_internal", "desktop_background"]
+from src.runtime.mode import RuntimeMode, runtime_mode, session_window
 
 
 class BasePPTask(BaseTask):
@@ -20,16 +19,47 @@ class BasePPTask(BaseTask):
     屏蔽三种运行模式之间的底层输入差异：
     - ``child_session_host``：宿主经 ``ChildSessionInteraction`` 驱动子会话内游戏；
     - ``child_session_internal``：应用本身运行在 ChildSession 内（如经 ok-manager 调度）；
-    - ``desktop_background``：普通 Windows 桌面，优先走 ``PPInteraction`` 无感后台交互。
+    - ``desktop_background``：普通 Windows 桌面，优先走后台消息，必要动作由 ``PPInteraction`` 置前。
     """
 
     requires_foreground_input = False
+    restore_focus_after_run = True
+    can_start_unbound = False
+
+    def __init_subclass__(cls, **kwargs):
+        """为任务实现包裹统一的前台范围；触发任务与 MCP 注册入口共用同一生命周期。"""
+        super().__init_subclass__(**kwargs)
+        run = cls.__dict__.get("run")
+        if run is None or getattr(run, "_ok_pp_foreground_scope", False):
+            return
+
+        @wraps(run)
+        def run_with_foreground_scope(self, *args, **run_kwargs):
+            needs_foreground = self.requires_foreground_input and self.runtime_mode == "desktop_background"
+            if needs_foreground and not self.begin_foreground_scope():
+                # 原始输入任务无法取得目标焦点时继续运行只会产生无效移动与错误识别。
+                raise RuntimeError("Could not bring the game window to the foreground; foreground task not started")
+            try:
+                result = run(self, *args, **run_kwargs)
+                # 框架单次队列忽略返回值，正常返回会触发 task_done 及可选的退出游戏。
+                # 触发任务、嵌套调用与 MCP 独立实例各自消费布尔结果。
+                if result is False:
+                    executor = getattr(self, "executor", None)
+                    if (
+                        getattr(executor, "current_task", None) is self
+                        and self in getattr(executor, "onetime_tasks", ())
+                    ):
+                        raise TaskDisabledException("Task did not complete; skipped the post-completion exit action")
+                return result
+            finally:
+                self.end_foreground_scope()
+
+        run_with_foreground_scope._ok_pp_foreground_scope = True
+        cls.run = run_with_foreground_scope
 
     def __init__(self, *args, **kwargs):
-        _patch_session_input()
         super().__init__(*args, **kwargs)
         self._active_time_paused_total: float = 0.0
-        self._seen_executor_pause_start: float | None = None
         self._task_pause_started_at: float | None = None
         self._held_input_keys: set[str] = set()
         self._held_input_buttons: set[str] = set()
@@ -43,88 +73,96 @@ class BasePPTask(BaseTask):
         return getattr(getattr(self, "executor", None), "device_manager", None)
 
     def _hwnd_adapter(self) -> Any:
-        executor = getattr(self, "executor", None)
-        if executor is not None:
-            interaction = getattr(executor, "interaction", None)
-            if interaction is not None and getattr(interaction, "hwnd_window", None) is not None:
-                return interaction.hwnd_window
-            dm = getattr(executor, "device_manager", None)
-            if dm is not None and getattr(dm, "hwnd_window", None) is not None:
-                return dm.hwnd_window
-        return getattr(self, "hwnd", None)
+        return session_window(getattr(self, "executor", None))
 
     @property
     def runtime_mode(self) -> RuntimeMode:
         """返回当前任务所处的后台运行模式。"""
-        hwnd_adapter = self._hwnd_adapter()
-        interaction = self._interaction()
-        if getattr(hwnd_adapter, "is_child_session", False) or (
-            interaction is not None and type(interaction).__name__ == "ChildSessionInteraction"
-        ):
-            return "child_session_host"
-        if getattr(self._device_manager(), "in_child_session", False):
-            return "child_session_internal"
-        return "desktop_background"
+        return runtime_mode(getattr(self, "executor", None))
 
     @property
     def is_child_session_mode(self) -> bool:
         """当前是否运行在 ChildSession 隔离环境（宿主控子会话或处于子会话内部）。"""
         return self.runtime_mode in ("child_session_host", "child_session_internal")
 
+    # ==================== 前台任务范围 ====================
+
+    def begin_foreground_scope(self) -> bool:
+        """普通桌面前台任务在首帧前置前；其它模式沿用各自的隔离输入链路。"""
+        if not self.requires_foreground_input or self.runtime_mode != "desktop_background":
+            return False
+        interaction = self._interaction()
+        if interaction is not None and hasattr(interaction, "begin_foreground_scope"):
+            if not interaction.begin_foreground_scope(restore_focus=self.restore_focus_after_run):
+                return False
+            self._scope_interaction = interaction
+            return True
+        return bool(self.ensure_foreground())
+
+    def end_foreground_scope(self) -> None:
+        """退出前台任务范围；普通任务没有范围时保持无操作。"""
+        if not self.requires_foreground_input:
+            return
+        interaction = getattr(self, "_scope_interaction", None)
+        if interaction is not None:
+            self._scope_interaction = None
+        elif getattr(self.executor, "current_task", None) is self:
+            # 框架可能在首帧前已置前，抓帧异常时 run() 尚未开始。
+            interaction = self._interaction()
+        else:
+            return
+        if interaction is not None and hasattr(interaction, "end_foreground_scope"):
+            interaction.end_foreground_scope()
+        else:
+            self.release_all_inputs()
+
     # ==================== 暂停感知时钟与循环 ====================
 
     def pause(self):
         if getattr(self, "_task_pause_started_at", None) is None:
-            self._task_pause_started_at = time.monotonic()
+            self._task_pause_started_at = self._executor_time()
         self.release_all_inputs()
         return super().pause()
 
     def disable(self):
-        """禁用/停止任务时立即释放所有长按键鼠，避免任务退出间隙卡键。"""
+        """禁用/停止任务时立即释放所有长按键鼠并退出前台范围，避免卡键或焦点泄漏。"""
         try:
             return super().disable()
         finally:
+            self.end_foreground_scope()
             self.release_all_inputs()
+
+    def on_destroy(self):
+        """任务销毁是 GUI、CLI 与 MCP 共有的最终退出点。"""
+        try:
+            return super().on_destroy()
+        finally:
+            self.end_foreground_scope()
 
     def unpause(self):
         started = getattr(self, "_task_pause_started_at", None)
         if started is not None:
             self._active_time_paused_total = getattr(self, "_active_time_paused_total", 0.0) + max(
-                0.0, time.monotonic() - started
+                0.0, self._executor_time() - started
             )
             self._task_pause_started_at = None
         return super().unpause()
 
+    def _executor_time(self) -> float:
+        """任务暂停也基于执行器时钟计时，嵌套暂停只扣一次。"""
+        executor = getattr(self, "executor", None)
+        since = getattr(executor, "_pp_pause_since", None)
+        if since is not None and getattr(executor, "exclusive_owner", None) is None:
+            now = since
+        else:
+            now = time.monotonic()
+        return now - getattr(executor, "_pp_paused_total", 0.0)
+
     def active_time(self) -> float:
         """返回排除框架与任务暂停时长后的单调活跃时钟（秒）。"""
-        now = time.monotonic()
-        paused_total = getattr(self, "_active_time_paused_total", 0.0)
-        seen_pause_start = getattr(self, "_seen_executor_pause_start", None)
-        executor = getattr(self, "executor", None)
-
-        current_executor_pause = 0.0
-        executor_pause_start = getattr(executor, "pause_start", None)
-        # Headless MCP 独占执行期间常规调度器保持 paused=True，但当前任务本身处于活跃运行态
-        in_exclusive_run = getattr(executor, "exclusive_owner", None) is not None
-        if executor is not None and executor_pause_start is not None and not in_exclusive_run:
-            if seen_pause_start is None:
-                # 首次读取时同步基线，避免把任务启动前的历史暂停计入本次任务
-                if getattr(executor, "paused", False):
-                    current_executor_pause = max(0.0, time.time() - float(executor_pause_start))
-                else:
-                    self._seen_executor_pause_start = float(executor_pause_start)
-            elif float(executor_pause_start) != seen_pause_start:
-                duration = max(0.0, time.time() - float(executor_pause_start))
-                if getattr(executor, "paused", False):
-                    current_executor_pause = duration
-                else:
-                    paused_total += duration
-                    self._active_time_paused_total = paused_total
-                    self._seen_executor_pause_start = float(executor_pause_start)
-
-        task_pause_started = getattr(self, "_task_pause_started_at", None)
-        current_task_pause = max(0.0, now - task_pause_started) if task_pause_started is not None else 0.0
-        return now - paused_total - current_executor_pause - current_task_pause
+        started = getattr(self, "_task_pause_started_at", None)
+        now = self._executor_time() if started is None else started
+        return now - getattr(self, "_active_time_paused_total", 0.0)
 
     def wait_for_input_ready(self) -> None:
         """检查普通桌面目标连接，不因游戏失焦挂起后台任务。"""
@@ -183,11 +221,13 @@ class BasePPTask(BaseTask):
         """按一次游戏内按键，在三种后台模式下自动路由最优通道。
 
         - ChildSession 模式（宿主控/子会话内）：直接发往子会话独立队列，不触发宿主切焦恢复；
-        - 非 ChildSession 桌面模式：后台消息与礼让借焦扫描码双通道，原始输入结束后归还焦点。
+        - 非 ChildSession 桌面模式：游戏动作默认使用原始输入，显式 ``foreground=False`` 时走后台消息。
         """
         self.send_raw_key(
             self.game_key(name), down_time=down_time, after_sleep=after_sleep,
-            foreground=foreground, restore_focus=restore_focus,
+            # 直接游戏动作改绑后仍需保持原通道，不能由新键名是否命中白名单决定语义。
+            foreground=True if foreground is None else foreground,
+            restore_focus=restore_focus,
         )
 
     def operate(self, fun: Callable[[], Any], *, block: bool = True, restore_cursor: bool = True) -> Any:
@@ -322,7 +362,9 @@ class BasePPTask(BaseTask):
         if interaction is None:
             return False
         if not self.is_child_session_mode and hasattr(interaction, "foreground_keyboard"):
-            if not interaction.send_key_down(norm, foreground=foreground):
+            # 长按主要用于移动与修饰键，改绑任意键后仍默认保持原始输入通道。
+            use_foreground = True if foreground is None else foreground
+            if not interaction.send_key_down(norm, foreground=use_foreground):
                 return False
         else:
             self.send_key_down(norm)
@@ -362,9 +404,13 @@ class BasePPTask(BaseTask):
         if interaction is None:
             return False
         if not self.is_child_session_mode and hasattr(interaction, "foreground_keyboard"):
-            interaction.click(-1, -1, down_time=down_time, move=False, key=key)
+            ok = bool(interaction.click(-1, -1, down_time=down_time, move=False, key=key))
         else:
+            # 框架的其他交互后端没有统一布尔返回约定，保持既有 ChildSession 行为。
             interaction.click(-1, -1, down_time=down_time, key=key)
+            ok = True
+        if not ok:
+            return False
         if after_sleep > 0:
             self.sleep(after_sleep)
         return True
@@ -382,9 +428,12 @@ class BasePPTask(BaseTask):
         if interaction is None:
             return False
         if not self.is_child_session_mode and hasattr(interaction, "foreground_keyboard"):
-            interaction.mouse_down(x, y, key=key, move=move)
+            ok = bool(interaction.mouse_down(x, y, key=key, move=move))
         else:
             interaction.mouse_down(x, y, key=key)
+            ok = True
+        if not ok:
+            return False
         self._held_input_buttons.add(key)
         return True
 
@@ -393,17 +442,20 @@ class BasePPTask(BaseTask):
         interaction = self._interaction()
         if interaction is None:
             return False
-        interaction.mouse_up(key=key)
+        if not self.is_child_session_mode and hasattr(interaction, "foreground_keyboard"):
+            ok = bool(interaction.mouse_up(key=key))
+        else:
+            interaction.mouse_up(key=key)
+            ok = True
         getattr(self, "_held_input_buttons", set()).discard(key)
-        return True
+        return ok
 
     def input_text_action(self, text: str) -> bool:
         """向当前聚焦的游戏输入框投递文本（三模式兼容）。"""
         interaction = self._interaction()
         if interaction is None or not hasattr(interaction, "input_text"):
             return False
-        interaction.input_text(str(text))
-        return True
+        return interaction.input_text(str(text)) is not False
 
     def release_all_inputs(self) -> None:
         """释放当前可能被交互层按住的所有键盘和鼠标按键，防止退出或异常时卡键。"""
@@ -464,17 +516,20 @@ class BasePPTask(BaseTask):
         if interaction is None:
             return False
         if not self.is_child_session_mode and hasattr(interaction, "foreground_keyboard"):
-            interaction.click(cx, cy, down_time=down_time, move=True, key=key, hold_alt=hold_alt)
+            if not interaction.click(cx, cy, down_time=down_time, move=True, key=key, hold_alt=hold_alt):
+                return False
         elif hold_alt:
-            self.key_down_action("lalt")
+            if not self.key_down_action("lalt"):
+                return False
             try:
                 self.sleep(0.06)
-                interaction.click(cx, cy, down_time=down_time, key=key)
+                if interaction.click(cx, cy, down_time=down_time, key=key) is False:
+                    return False
                 self.sleep(0.03)
             finally:
                 self.key_up_action("lalt")
-        else:
-            interaction.click(cx, cy, down_time=down_time, key=key)
+        elif interaction.click(cx, cy, down_time=down_time, key=key) is False:
+            return False
         if after_sleep > 0:
             self.sleep(after_sleep)
         return True
@@ -509,8 +564,7 @@ class BasePPTask(BaseTask):
         else:
             notches = max(1, round(abs(dy) / 120.0)) * max(1, int(steps))
             amount = notches if dy >= 0 else -notches
-            interaction.scroll(cx, cy, amount)
-            ok = True
+            ok = interaction.scroll(cx, cy, amount) is not False
         if ok and after_sleep > 0:
             self.sleep(after_sleep)
         return ok
@@ -533,7 +587,8 @@ class BasePPTask(BaseTask):
         if interaction is None:
             return False
         settle_s = max(0.0, float(end_hold_ms) / 1000.0)
-        interaction.swipe(cx1, cy1, cx2, cy2, int(max(80, duration_ms)), settle_time=settle_s)
+        if interaction.swipe(cx1, cy1, cx2, cy2, int(max(80, duration_ms)), settle_time=settle_s) is False:
+            return False
         if after_sleep > 0:
             self.sleep(after_sleep)
         return True

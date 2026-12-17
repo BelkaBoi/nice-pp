@@ -66,7 +66,8 @@ def test_framework_agent_launch_discovers_project_bootstrap(tmp_path):
 
     _patch_session_input()
     assert Path(host.agent_script()).resolve() == Path(child_session_agent.__file__).resolve()
-    assert str(Path(child_session_agent.__file__).resolve()) in launcher._agent_launch_args(str(tmp_path))
+    launch_args = launcher._agent_launch_args(str(tmp_path)).casefold()
+    assert str(Path(child_session_agent.__file__).resolve()).casefold() in launch_args
 
 
 def test_bootstrap_preserves_framework_helper_flags_and_project_entry(monkeypatch, tmp_path):

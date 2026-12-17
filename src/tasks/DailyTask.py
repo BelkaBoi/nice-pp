@@ -45,11 +45,13 @@ class DailyTask(BasePPTask):
         self.default_config["Delete Read Mail After Claiming"] = False
         self.default_config["Use Built-in Launch Gift Codes"] = False
         self.default_config["Gift Codes"] = ""
+        self.default_config["Force Retry Redeemed Codes"] = False
         self.config_description.update(
             {
                 "Delete Read Mail After Claiming": "Automatically clean read mail after claiming attachments (off by default)",
                 "Use Built-in Launch Gift Codes": "Automatically try built-in launch gift codes (already redeemed codes are skipped)",
                 "Gift Codes": "Extra custom gift codes, one per line or comma separated; leave empty to skip",
+                "Force Retry Redeemed Codes": "Ignore the local redeemed record and resubmit the entered codes (off by default; when on, retries every run)",
             }
         )
         self.config_type["Gift Codes"] = {"type": "text_edit"}
@@ -78,7 +80,7 @@ class DailyTask(BasePPTask):
                 use_builtin = bool(self.config.get("Use Built-in Launch Gift Codes", False))
                 if not self._runtime.stopped and (use_builtin or self.redeem_codes()):
                     self.info_set("Current Step", "Gift Codes")
-                    self.redeem()
+                    (done if self.redeem() else skipped).append("Gift Codes")
 
                 if not self._runtime.stopped and (done or use_builtin or self.redeem_codes()):
                     returned = _return_to_main_hud(self._runtime)
@@ -99,7 +101,7 @@ class DailyTask(BasePPTask):
     def claim_mail(self) -> bool:
         return run_claim_mail(
             self._get_runtime(),
-            delete_read=bool(self.config.get("Delete Read Mail After Claiming", False)),
+            delete_read=self.config.get("Delete Read Mail After Claiming") is True,
         )
 
     def claim_events(self) -> bool:
@@ -119,4 +121,5 @@ class DailyTask(BasePPTask):
             self._get_runtime(),
             use_builtin=bool(self.config.get("Use Built-in Launch Gift Codes", False)),
             custom_codes_raw=str(self.config.get("Gift Codes") or ""),
+            force_retry=bool(self.config.get("Force Retry Redeemed Codes", False)),
         )

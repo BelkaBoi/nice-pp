@@ -22,6 +22,7 @@ from ok.ui.qt.kit.theme import rgba, theme
 from ok.ui.qt.widget.CustomTab import CustomTab
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (
 from src.core.clock import server_day_key
 from src.core.fish_rarity import resolve_fish_rarity
 from src.core.fishing_stats import clear_fishing_stats, load_fishing_stats
+from src.gui.layout import reflow_grid
 from src.gui.theme_palette import (
     MODE_COLORS,
     MODE_LABELS,
@@ -52,6 +54,13 @@ from src.gui.theme_palette import (
 )
 
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_MODE_TAB_LABELS = {
+    "all": "All",
+    "coastal": "Coast",
+    "bazaar_bridge": "Bazaar",
+    "spot": "Spot",
+    "assist": "Assist",
+}
 _RARITY_ORDER = {"gold": 3, "purple": 2, "normal": 1, None: 0}
 
 
@@ -87,8 +96,10 @@ class _MetricCard(QFrame):
         lay.setContentsMargins(14, 10, 14, 10)
         lay.setSpacing(3)
         self.title_lbl = Label(title, "caption", self)
+        self.title_lbl.setWordWrap(True)
         self.value_lbl = QLabel("0", self)
         self.sub_lbl = Label("", "caption", self)
+        self.sub_lbl.setWordWrap(True)
         lay.addWidget(self.title_lbl)
         lay.addWidget(self.value_lbl)
         lay.addWidget(self.sub_lbl)
@@ -136,6 +147,8 @@ class FishingReportTab(CustomTab):
         self._session_rows: list[QWidget] = []
         self._rank_rows: list[QWidget] = []
         self._mode_rows: list[QWidget] = []
+        self._metric_grids: list[QGridLayout] = []
+        self._compact: bool | None = None
 
         self._build_ui()
         theme.changed.connect(self._apply_styles)
@@ -152,17 +165,21 @@ class FishingReportTab(CustomTab):
 
     def _build_ui(self) -> None:
         # ── 顶栏：标题 + 模式切换 TabStrip + 操作按钮 ───────────────────────
-        hdr = QHBoxLayout()
+        self._header = hdr = QHBoxLayout()
         hdr.setSpacing(10)
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
-        title_col.addWidget(Label("Run Statistics & Fishing Report", "title", self))
-        title_col.addWidget(Label("Archived automatically at the 06:00 game reset; covers Coastal Patrol, Bazaar Bridge, Spot Fishing, and Resident Reeling", "caption", self))
+        page_title = Label("Run Statistics & Fishing Report", "title", self)
+        page_title.setWordWrap(True)
+        page_subtitle = Label("Archived daily at the 06:00 game reset · View by date or fishing mode", "caption", self)
+        page_subtitle.setWordWrap(True)
+        title_col.addWidget(page_title)
+        title_col.addWidget(page_subtitle)
         hdr.addLayout(title_col, 1)
 
         self.view_tabs = TabStrip(look="pill", parent=self)
-        self.view_tabs.add_tab("daily", "Fishing Report")
-        self.view_tabs.add_tab("overview", "Cumulative Overview")
+        self.view_tabs.add_tab("daily", "Report")
+        self.view_tabs.add_tab("overview", "Overview")
         self.view_tabs.set_current("daily")
         self.view_tabs.current_changed.connect(self._on_view_tab_changed)
         hdr.addWidget(self.view_tabs)
@@ -173,9 +190,11 @@ class FishingReportTab(CustomTab):
         self.btn_refresh.clicked.connect(self.refresh_data)
         self.btn_export.clicked.connect(self._export_json)
         self.btn_clear.clicked.connect(self._clear_stats)
-        hdr.addWidget(self.btn_refresh)
-        hdr.addWidget(self.btn_export)
-        hdr.addWidget(self.btn_clear)
+        actions = QHBoxLayout()
+        actions.addWidget(self.btn_refresh)
+        actions.addWidget(self.btn_export)
+        actions.addWidget(self.btn_clear)
+        hdr.addLayout(actions)
         self.addLayout(hdr)
 
         self.stack = QStackedWidget(self)
@@ -185,6 +204,36 @@ class FishingReportTab(CustomTab):
         self.stack.addWidget(self.overview_page)
         self.add_widget(self.stack)
 
+    def resizeEvent(self, event: Any) -> None:
+        """窗口不足以并排显示月历和明细时，按阅读顺序纵向排列。"""
+        super().resizeEvent(event)
+        compact = self.viewport().width() < 980
+        if compact == self._compact:
+            return
+        self._compact = compact
+        direction = QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+        for layout in (self._header, self._day_body, self._rank_header):
+            layout.setDirection(direction)
+        margin = 12 if compact else 28
+        self.vBoxLayout.setContentsMargins(margin, 20, margin, 28)
+        for card, wide_margins in (
+            (self.cal_card, (14, 12, 14, 14)),
+            (self.day_detail_card, (16, 14, 16, 16)),
+            (self.mode_compare_card, (16, 14, 16, 14)),
+            (self.rank_card, (16, 14, 16, 16)),
+        ):
+            card.layout().setContentsMargins(*(10, 10, 10, 12) if compact else wide_margins)
+        for grid in self._metric_grids:
+            reflow_grid(grid, 1 if compact else 4)
+        reflow_grid(self.mode_grid, 1 if compact else 2)
+        self.cal_card.setMaximumWidth(980 if compact else 360)
+        # QStackedWidget 的最小宽度还包含隐藏页，切换列数后要一并刷新其尺寸缓存。
+        for widget in (self.rank_card, self.mode_compare_card, self.overview_page, self.daily_page, self.stack):
+            widget.layout().invalidate()
+            widget.layout().activate()
+            widget.updateGeometry()
+        self.view.updateGeometry()
+
     def _build_daily_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
@@ -193,6 +242,7 @@ class FishingReportTab(CustomTab):
 
         # 4 张日 KPI
         kpi_grid = QGridLayout()
+        self._metric_grids.append(kpi_grid)
         kpi_grid.setSpacing(10)
         self.day_kpi_catches = _MetricCard("Total Catches Today", "green", page)
         self.day_kpi_rare = _MetricCard("Purple/Gold Rare & Radiant", "purple", page)
@@ -205,12 +255,12 @@ class FishingReportTab(CustomTab):
         lay.addLayout(kpi_grid)
 
         # 下方双栏：左月历 + 右当日明细
-        body = QHBoxLayout()
+        self._day_body = body = QHBoxLayout()
         body.setSpacing(14)
 
         # 左侧月历卡片
         self.cal_card = QFrame(page)
-        self.cal_card.setFixedWidth(360)
+        self.cal_card.setMinimumWidth(330)
         cal_lay = QVBoxLayout(self.cal_card)
         cal_lay.setContentsMargins(14, 12, 14, 14)
         cal_lay.setSpacing(10)
@@ -261,17 +311,18 @@ class FishingReportTab(CustomTab):
 
         det_hdr = QHBoxLayout()
         self.selected_day_lbl = Label("", "strong", self.day_detail_card)
+        self.selected_day_lbl.setWordWrap(True)
         det_hdr.addWidget(self.selected_day_lbl)
         det_hdr.addStretch(1)
         self.day_search_edit = QLineEdit(self.day_detail_card)
         self.day_search_edit.setPlaceholderText("Filter fish names...")
-        self.day_search_edit.setFixedWidth(180)
+        self.day_search_edit.setMaximumWidth(180)
         self.day_search_edit.textChanged.connect(self._render_day_detail)
         det_hdr.addWidget(self.day_search_edit)
         det_lay.addLayout(det_hdr)
 
         self.day_mode_tabs = TabStrip(look="pill", parent=self.day_detail_card)
-        for mode_key, mode_label in MODE_LABELS.items():
+        for mode_key, mode_label in _MODE_TAB_LABELS.items():
             self.day_mode_tabs.add_tab(mode_key, mode_label)
         self.day_mode_tabs.set_current("all")
         self.day_mode_tabs.current_changed.connect(self._on_day_mode_changed)
@@ -302,6 +353,7 @@ class FishingReportTab(CustomTab):
         lay.setSpacing(14)
 
         kpi_grid = QGridLayout()
+        self._metric_grids.append(kpi_grid)
         kpi_grid.setSpacing(10)
         self.ov_kpi_catches = _MetricCard("Total Catches", "green", page)
         self.ov_kpi_species = _MetricCard("Species Recorded", "amber", page)
@@ -330,13 +382,13 @@ class FishingReportTab(CustomTab):
         rk_lay.setContentsMargins(16, 14, 16, 16)
         rk_lay.setSpacing(10)
 
-        rk_hdr = QHBoxLayout()
+        self._rank_header = rk_hdr = QHBoxLayout()
         rk_hdr.setSpacing(8)
         rk_hdr.addWidget(Label("All-Time Fish Ranking", "strong", self.rank_card))
         rk_hdr.addStretch(1)
 
         self.rank_filter_tabs = TabStrip(look="pill", parent=self.rank_card)
-        for fk, fl in (("all", "All"), ("rare", "Purple/Gold"), ("gold", "Gold"), ("purple", "Purple"), ("radiant", "Radiant")):
+        for fk, fl in (("all", "All"), ("rare", "Rare"), ("gold", "Gold"), ("purple", "Purple"), ("radiant", "Radiant")):
             self.rank_filter_tabs.add_tab(fk, fl)
         self.rank_filter_tabs.set_current("all")
         self.rank_filter_tabs.current_changed.connect(self._on_rank_filter_changed)
@@ -344,13 +396,15 @@ class FishingReportTab(CustomTab):
 
         self.rank_sort_combo = ComboBox(items=["Sort by Count", "Sort by Rarity", "Sort by Name"], parent=self.rank_card)
         self.rank_sort_combo.currentIndexChanged.connect(lambda _: self._render_overview())
-        rk_hdr.addWidget(self.rank_sort_combo)
+        rank_tools = QHBoxLayout()
+        rank_tools.addWidget(self.rank_sort_combo)
 
         self.rank_search_edit = QLineEdit(self.rank_card)
         self.rank_search_edit.setPlaceholderText("Search fish...")
         self.rank_search_edit.setFixedWidth(160)
         self.rank_search_edit.textChanged.connect(lambda _: self._render_overview())
-        rk_hdr.addWidget(self.rank_search_edit)
+        rank_tools.addWidget(self.rank_search_edit)
+        rk_hdr.addLayout(rank_tools)
         rk_lay.addLayout(rk_hdr)
 
         self.rank_list_box = QWidget(self.rank_card)
@@ -552,6 +606,7 @@ class FishingReportTab(CustomTab):
 
         if not matched_any:
             empty = QLabel("No matching catches for this day", self.day_chips_box)
+            empty.setWordWrap(True)
             empty.setStyleSheet(f"color: {theme.color('text_tertiary').name()}; font-size: 12px;")
             self.day_chips_flow.addWidget(empty)
             self._day_chip_widgets.append(empty)
@@ -564,6 +619,7 @@ class FishingReportTab(CustomTab):
 
         if not filtered_sessions:
             empty_s = Label("No fishing sessions recorded for this day", "caption", self.session_list_box)
+            empty_s.setWordWrap(True)
             self.session_list_lay.addWidget(empty_s)
             self._session_rows.append(empty_s)
             return
@@ -585,9 +641,14 @@ class FishingReportTab(CustomTab):
                 f"Catches {int(sess.get('catches') or 0)} / Casts {int(sess.get('casts') or 0)} · "
                 f"{_fmt_duration(float(sess.get('duration_secs') or 0))}"
             )
-            rl.addWidget(Label(summary, "body", row), 1)
-            reason = str(sess.get("stop_reason") or ("In Progress" if sess.get("status") == "running" else "Completed"))
-            rl.addWidget(Label(reason, "caption", row))
+            summary_label = Label(summary, "body", row)
+            summary_label.setWordWrap(True)
+            rl.addWidget(summary_label, 1)
+            running = sess.get("status") == "running" and mode_key != "assist"
+            reason = str(sess.get("stop_reason") or ("In Progress" if running else "Completed"))
+            reason_label = Label(reason, "caption", row)
+            reason_label.setWordWrap(True)
+            rl.addWidget(reason_label, 1)
             self.session_list_lay.addWidget(row)
             self._session_rows.append(row)
 
@@ -698,7 +759,8 @@ class FishingReportTab(CustomTab):
                     tile,
                 )
             )
-            self.mode_grid.addWidget(tile, idx // 2, idx % 2)
+            cols = 1 if self._compact else 2
+            self.mode_grid.addWidget(tile, idx // cols, idx % cols)
             self._mode_rows.append(tile)
 
         # 鱼种排行榜
@@ -734,6 +796,7 @@ class FishingReportTab(CustomTab):
 
         if not rows:
             empty_r = Label("No matching fish ranking records", "caption", self.rank_list_box)
+            empty_r.setWordWrap(True)
             self.rank_list_lay.addWidget(empty_r)
             self._rank_rows.append(empty_r)
             return

@@ -12,16 +12,13 @@
 
 from __future__ import annotations
 
-import ctypes
 import json
-import os
 import re
-import time as wall_time
-from ctypes import wintypes
 from typing import Any
 
 import cv2
 import numpy as np
+from ok import TaskDisabledException
 from qfluentwidgets import FluentIcon
 
 from src.core.account_state import load_account_state, save_account_state
@@ -30,6 +27,7 @@ from src.runtime.task_clock import bind_task_clock, task_time
 from src.tasks.BasePPTask import BasePPTask
 from src.vision.claim_assist import (
     ENCYCLOPEDIA_CAPSULE_ROI,
+    ENCYCLOPEDIA_CATEGORY_HEADER_ROI,
     ENCYCLOPEDIA_CATEGORY_KEYWORDS,
     ENCYCLOPEDIA_HEADER_KEYWORDS,
     ENCYCLOPEDIA_HEADER_ROI,
@@ -38,7 +36,6 @@ from src.vision.claim_assist import (
     ENCYCLOPEDIA_RETURN_PT,
     FOOTPRINTS_HEADER_KEYWORDS,
     FOOTPRINTS_HEADER_ROI,
-    FOOTPRINTS_HUD_ENTRY_ROI,
     claim_encyclopedia_category_page,
     claim_encyclopedia_collection_value_page,
     claim_footprints_current_page,
@@ -76,7 +73,8 @@ MAIL_SYS_TAB_FALLBACK = (335, 92)
 MAIL_CLAIM_ALL_ROI = (210, 620, 240, 80)
 MAIL_CLAIM_ALL_FALLBACK = (326, 661)
 MAIL_DELETE_READ_ROI = (20, 620, 220, 80)
-MAIL_DELETE_READ_FALLBACK = (125, 661)
+MAIL_DELETE_PROMPT_ROI = (380, 190, 520, 225)
+MAIL_DELETE_CONFIRM_ROI = (380, 320, 520, 260)
 
 EVENTS_HEADER_ROI = (30, 15, 240, 85)
 EVENTS_PILLS_ROI = (25, 130, 250, 460)
@@ -107,9 +105,7 @@ REDEEM_MODAL_TITLE_ROI = (480, 185, 320, 60)
 REDEEM_INLINE_ERR_ROI = (450, 248, 380, 62)
 REDEEM_INPUT_PT = (580, 322)
 REDEEM_CLEAR_PT = (737, 319)
-REDEEM_PASTE_PT = (793, 322)
 REDEEM_SUBMIT_ROI = (520, 410, 240, 85)
-REDEEM_SUBMIT_FALLBACK = (639, 449)
 REDEEM_RESULT_TEXT_ROI = (410, 250, 460, 150)
 REDEEM_CONFIRM_ROI = (520, 420, 240, 85)
 REDEEM_CONFIRM_FALLBACK = (639, 458)
@@ -310,6 +306,8 @@ REDEEM_DEFINITE_TERMINAL_KEYWORDS = (
     "limit reached",
 )
 REDEEM_FALLBACK_TERMINAL_KEYWORDS = ("成功", "重复", "无效", "success", "redeemed", "invalid", "duplicate")
+# 游戏按钮在不同缩放/字体下会被 OCR 识别为繁体「兌换」，简繁都要视为同一按钮。
+REDEEM_SUBMIT_LABELS = ("兑换", "兌换", "兌換")
 
 
 def _load_bgr(*parts: str) -> np.ndarray | None:
@@ -507,111 +505,7 @@ def _has_red_dot(frame: np.ndarray, roi: tuple[int, int, int, int]) -> bool:
     return int(cv2.countNonZero(cv2.bitwise_or(mask1, mask2))) >= 24
 
 
-# ==================== 剪贴板与兑换码工具 ====================
-
-
-def _get_clipboard_text() -> str | None:
-    if os.name != "nt":
-        return None
-    cf_unicodetext = 13
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
-    user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
-    user32.OpenClipboard.argtypes = [wintypes.HWND]
-    user32.OpenClipboard.restype = wintypes.BOOL
-    user32.GetClipboardData.argtypes = [wintypes.UINT]
-    user32.GetClipboardData.restype = wintypes.HANDLE
-    user32.CloseClipboard.argtypes = []
-    user32.CloseClipboard.restype = wintypes.BOOL
-    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-    kernel32.GlobalLock.restype = ctypes.c_void_p
-    kernel32.GlobalSize.argtypes = [wintypes.HGLOBAL]
-    kernel32.GlobalSize.restype = ctypes.c_size_t
-    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-    kernel32.GlobalUnlock.restype = wintypes.BOOL
-
-    if not user32.IsClipboardFormatAvailable(cf_unicodetext):
-        return None
-    for _ in range(5):
-        if user32.OpenClipboard(None):
-            break
-        wall_time.sleep(0.05)
-    else:
-        return None
-    try:
-        hmem = user32.GetClipboardData(cf_unicodetext)
-        if not hmem:
-            return None
-        byte_len = int(kernel32.GlobalSize(hmem))
-        if byte_len <= 0:
-            return None
-        ptr = kernel32.GlobalLock(hmem)
-        if not ptr:
-            return None
-        try:
-            raw = ctypes.wstring_at(ptr, byte_len // 2)
-            nul = raw.find("\0")
-            return raw[:nul] if nul >= 0 else raw
-        finally:
-            kernel32.GlobalUnlock(hmem)
-    finally:
-        user32.CloseClipboard()
-
-
-def _set_clipboard_text(text: str) -> bool:
-    if os.name != "nt":
-        return False
-    cf_unicodetext = 13
-    gmem_moveable = 0x0002
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    user32.OpenClipboard.argtypes = [wintypes.HWND]
-    user32.OpenClipboard.restype = wintypes.BOOL
-    user32.EmptyClipboard.argtypes = []
-    user32.EmptyClipboard.restype = wintypes.BOOL
-    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
-    user32.SetClipboardData.restype = wintypes.HANDLE
-    user32.CloseClipboard.argtypes = []
-    user32.CloseClipboard.restype = wintypes.BOOL
-    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
-    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-    kernel32.GlobalLock.restype = ctypes.c_void_p
-    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-    kernel32.GlobalUnlock.restype = wintypes.BOOL
-    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
-    kernel32.GlobalFree.restype = wintypes.HGLOBAL
-
-    encoded = (text + "\0").encode("utf-16-le")
-    for _ in range(5):
-        if user32.OpenClipboard(None):
-            break
-        wall_time.sleep(0.05)
-    else:
-        return False
-
-    hmem = None
-    try:
-        user32.EmptyClipboard()
-        hmem = kernel32.GlobalAlloc(gmem_moveable, len(encoded))
-        if not hmem:
-            return False
-        ptr = kernel32.GlobalLock(hmem)
-        if not ptr:
-            kernel32.GlobalFree(hmem)
-            return False
-        try:
-            ctypes.memmove(ptr, encoded, len(encoded))
-        finally:
-            kernel32.GlobalUnlock(hmem)
-        if not user32.SetClipboardData(cf_unicodetext, hmem):
-            kernel32.GlobalFree(hmem)
-            return False
-        hmem = None
-        return True
-    finally:
-        user32.CloseClipboard()
+# ==================== 兑换码工具 ====================
 
 
 def parse_redeem_codes(raw: str) -> list[str]:
@@ -702,8 +596,10 @@ def _wait_redeem_submit_ready(runtime: PPRuntime, timeout: float = 7.5) -> bool:
         hits = runtime.ocr(roi=REDEEM_SUBMIT_ROI, frame=frame)
         text = "".join(h.text.strip() for h in hits)
         low = text.casefold()
-        is_redeem = "兑换" in text or "redeem" in low or "confirm" in low
-        if is_redeem and not any(ch in text for ch in ("(", "（", "s", "S", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9")):
+        is_redeem = any(label in text for label in REDEEM_SUBMIT_LABELS) or "redeem" in low or "confirm" in low
+        if is_redeem and not any(
+            ch in text for ch in ("(", "（", ")", "）", "s", "S", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
+        ):
             return True
         if task_time.monotonic() >= deadline:
             return False
@@ -750,10 +646,23 @@ def run_claim_mail(runtime: PPRuntime, *, delete_read: bool = False) -> bool:
         dismiss_reward_popup(runtime, MAIL_HEADER_KEYWORDS, (20, 15, 480, 120))
         claimed_tabs.append(tab_name)
 
-        if delete_read:
-            if runtime.click_text(MAIL_DELETE_READ_KEYWORDS, roi=MAIL_DELETE_READ_ROI, post_delay=0.6) is None:
-                runtime.click(MAIL_DELETE_READ_FALLBACK[0], MAIL_DELETE_READ_FALLBACK[1], post_delay=0.6)
-            runtime.click_text(CONFIRM_KEYWORDS, roi=(380, 320, 520, 260), post_delay=0.5)
+        if delete_read and runtime.click_text(MAIL_DELETE_READ_KEYWORDS, roi=MAIL_DELETE_READ_ROI, exact=True, post_delay=0.6):
+            # 删除操作只接受同帧的目标弹窗和确认按钮，不能凭固定坐标或通用「确定」继续。
+            frame = _safe_capture(runtime)
+            hits = runtime.ocr(roi=MAIL_DELETE_PROMPT_ROI, frame=frame) if frame is not None else []
+            prompt = "".join(hit.text for hit in hits)
+            low_prompt = prompt.casefold()
+            if (
+                ("删除" not in prompt and "delete" not in low_prompt)
+                or ("已读" not in prompt and "read" not in low_prompt)
+                or "未读" in prompt
+                or "unread" in low_prompt
+            ):
+                raise TaskDisabledException("Could not confirm the delete-read-mail prompt; stopped safely.")
+            if runtime.click_text(
+                CONFIRM_KEYWORDS, roi=MAIL_DELETE_CONFIRM_ROI, frame=frame, exact=True, post_delay=0.5,
+            ) is None:
+                raise TaskDisabledException("Could not confirm the delete button; stopped safely.")
 
     returned = _finish_phone_subpage(runtime)
     suffix = " (and deleting read mail)" if delete_read else ""
@@ -901,19 +810,11 @@ def run_claim_footprints(runtime: PPRuntime) -> bool:
     in_fp = runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame) is not None
     if not in_fp:
         opened_via_shortcut = False
-        if _is_main_hud(runtime, frame):
-            if not runtime._use_background_input():
-                runtime.press_key("footprints", post_delay=0.9)
-                opened_via_shortcut = (
-                    runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.0) is not None
-                )
-            if (not opened_via_shortcut) and (
-                runtime.click_text(("络米足迹", "Loomix Footprints", "Footprints"), roi=FOOTPRINTS_HUD_ENTRY_ROI, post_delay=1.0) is not None
-            ):
-                opened_via_shortcut = (
-                    runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5)
-                    is not None
-                )
+        # 持竿时大世界点击可能触发抛竿。快捷键失败只回退到已确认的手机界面。
+        if _is_main_hud(runtime, frame) and runtime.press_key("footprints", post_delay=0.9, allow_brief_focus=True):
+            opened_via_shortcut = (
+                runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.0) is not None
+            )
         if not opened_via_shortcut and _ensure_phone_open(runtime) and not _click_phone_footprints_app(runtime):
             runtime.log("Loomi Footprints app not found on the phone home; returned safely.")
             _finish_phone_subpage(runtime)
@@ -939,6 +840,20 @@ def run_claim_footprints(runtime: PPRuntime) -> bool:
     return returned
 
 
+def _on_encyclopedia_category_page(runtime: PPRuntime, frame: Any) -> bool:
+    """判定当前是否停在某个分类子页（植物/服饰等），而非收藏主桌面或收藏值页。"""
+    if frame is None or is_encyclopedia_main_header(runtime, frame):
+        return False
+    if is_encyclopedia_value_header(runtime, frame):
+        return False
+    if runtime.find_text(ENCYCLOPEDIA_CATEGORY_KEYWORDS, roi=ENCYCLOPEDIA_CATEGORY_HEADER_ROI, frame=frame) is None:
+        return False
+    return (
+        is_encyclopedia_bar_expanded(frame)
+        or runtime.find_text(ENCYCLOPEDIA_PROGRESS_KEYWORDS, roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
+    )
+
+
 def run_claim_encyclopedia(runtime: PPRuntime) -> bool:
     """打开万象收藏并按橙色角标依次领取各分类、子标签与收藏值里程碑奖励。"""
     badge_tpl = _load_bgr("ui", "gift_badge.png")
@@ -951,15 +866,7 @@ def run_claim_encyclopedia(runtime: PPRuntime) -> bool:
     claimed = 0
     in_main = is_encyclopedia_main_header(runtime, frame)
     in_value_page = not in_main and is_encyclopedia_value_header(runtime, frame)
-    in_category = (
-        not in_main
-        and not in_value_page
-        and runtime.find_text(ENCYCLOPEDIA_CATEGORY_KEYWORDS, roi=(70, 15, 220, 75), frame=frame) is not None
-        and (
-            is_encyclopedia_bar_expanded(frame)
-            or runtime.find_text(ENCYCLOPEDIA_PROGRESS_KEYWORDS, roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
-        )
-    )
+    in_category = not in_main and not in_value_page and _on_encyclopedia_category_page(runtime, frame)
 
     if in_value_page:
         claimed += claim_encyclopedia_collection_value_page(runtime, badge_tpl, return_to_main=True)
@@ -982,13 +889,27 @@ def run_claim_encyclopedia(runtime: PPRuntime) -> bool:
             return False
 
     tried_main_targets: set[str] = set()
-    for _ in range(8):
+    residual_badges = 0
+    category_visits = 0
+    for _ in range(10):
         if runtime.stopped:
             return False
         frame = _safe_capture(runtime)
         if frame is None:
             break
         if not is_encyclopedia_main_header(runtime, frame):
+            # 游戏会记住上次浏览的子页，从手机进入收藏后可能直接停在分类页或收藏值页；
+            # 此时先就地领取，避免连续点返回键却始终到不了主桌面。
+            if is_encyclopedia_value_header(runtime, frame):
+                claimed += claim_encyclopedia_collection_value_page(runtime, badge_tpl, return_to_main=True)
+                continue
+            if _on_encyclopedia_category_page(runtime, frame):
+                category_visits += 1
+                before = claimed
+                claimed += claim_encyclopedia_category_page(runtime, badge_tpl, return_to_main=True)
+                if category_visits >= 2 and claimed == before:
+                    break
+                continue
             runtime.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], post_delay=0.8)
             continue
         badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76)
@@ -1000,6 +921,7 @@ def run_claim_encyclopedia(runtime: PPRuntime) -> bool:
                 tried_main_targets.add(key)
                 next_target = (name, tx, ty)
                 break
+        residual_badges = len(badges)
         if next_target is None:
             break
 
@@ -1011,7 +933,17 @@ def run_claim_encyclopedia(runtime: PPRuntime) -> bool:
             claimed += claim_encyclopedia_category_page(runtime, badge_tpl, return_to_main=True)
 
     returned = _finish_phone_subpage(runtime)
-    runtime.log(f"[Claim Encyclopedia] Done: claimed {claimed} collection rewards.")
+    if claimed > 0:
+        runtime.log(f"[Claim Encyclopedia] Done: claimed {claimed} collection rewards.")
+    elif residual_badges > 0:
+        runtime.log(
+            f"[Claim Encyclopedia] {residual_badges} badge(s) still remain after claiming; claimed 0 this run, check the screen."
+        )
+    else:
+        runtime.log("[Claim Encyclopedia] No claimable rewards found; claimed 0 this run.")
+    info_set = getattr(getattr(runtime, "task", None), "info_set", None)
+    if callable(info_set):
+        info_set("Claimed", claimed)
     return returned
 
 
@@ -1096,10 +1028,14 @@ def run_redeem_codes(
     *,
     use_builtin: bool = True,
     custom_codes_raw: str = "",
+    force_retry: bool = False,
 ) -> bool:
-    """依次兑换内置公测兑换码与自定义兑换码，终态自动去重落盘。"""
+    """依次兑换内置公测兑换码与自定义兑换码，终态自动去重落盘。
+
+    ``force_retry`` 用于忽略本地已兑换记录重新提交，便于补领或复核。
+    """
     custom_codes = parse_redeem_codes(custom_codes_raw)
-    done_codes = load_done_redeem_codes()
+    done_codes: set[str] = set() if force_retry else load_done_redeem_codes()
 
     codes: list[str] = []
     skipped_codes: set[str] = set()
@@ -1133,7 +1069,8 @@ def run_redeem_codes(
     gear_tpl = _load_bgr("ui", "phone_settings.png")
     acct_tpl = _load_bgr("ui", "settings_account.png")
     skip_note = f" (skipped {skipped_total} recorded gift codes)" if skipped_total else ""
-    runtime.log(f"Starting Redeem Gift Codes ({len(codes)} to submit{skip_note})...")
+    retry_note = " (force retry, ignoring redeemed records)" if force_retry else ""
+    runtime.log(f"Starting Redeem Gift Codes ({len(codes)} to submit{skip_note}{retry_note})...")
 
     in_modal = runtime.find_text(REDEEM_MODAL_TITLE_KEYWORDS, roi=REDEEM_MODAL_TITLE_ROI, frame=frame) is not None
     in_account = in_modal or runtime.find_text(REDEEM_GO_KEYWORDS, roi=REDEEM_GO_ROI, frame=frame) is not None
@@ -1162,106 +1099,81 @@ def run_redeem_codes(
 
     succeeded = 0
     modal_open = in_modal
-    # 宿主控 ChildSession 下严禁触碰宿主机剪贴板，改走子会话内 input_text
-    can_use_clipboard = runtime.task.runtime_mode != "child_session_host"
-    borrowed_clip_prior: str | None = None
-    borrowed_clip_code: str | None = None
-
-    def _restore_borrowed_clipboard() -> None:
-        nonlocal borrowed_clip_prior, borrowed_clip_code
-        if borrowed_clip_prior is None or borrowed_clip_code is None:
-            borrowed_clip_prior = None
-            borrowed_clip_code = None
-            return
-        try:
-            if borrowed_clip_prior != borrowed_clip_code and _get_clipboard_text() == borrowed_clip_code:
-                _set_clipboard_text(borrowed_clip_prior)
-        except OSError as exc:
-            runtime.log(f"Failed to restore clipboard: {exc}", detail=True)
-        finally:
-            borrowed_clip_prior = None
-            borrowed_clip_code = None
-
-    try:
-        for idx, code in enumerate(codes, 1):
-            if runtime.stopped:
-                return False
-            if not modal_open:
-                frame = _safe_capture(runtime)
-                if frame is not None and runtime.find_text(REDEEM_MODAL_TITLE_KEYWORDS, roi=REDEEM_MODAL_TITLE_ROI, frame=frame) is not None:
-                    modal_open = True
-                else:
-                    if runtime.click_text(REDEEM_GO_KEYWORDS, roi=REDEEM_GO_ROI, post_delay=0.65) is None:
-                        runtime.click(REDEEM_GO_FALLBACK[0], REDEEM_GO_FALLBACK[1], post_delay=0.65)
-                    if runtime.wait_for_text(REDEEM_MODAL_TITLE_KEYWORDS, roi=REDEEM_MODAL_TITLE_ROI, timeout=3.5) is None:
-                        runtime.log(f"Gift code #{idx} ({code}) did not show an input field; skipping.")
-                        continue
-                    modal_open = True
+    submitted = 0
+    resolved = False
+    for idx, code in enumerate(codes, 1):
+        if runtime.stopped:
+            return False
+        if not modal_open:
+            frame = _safe_capture(runtime)
+            if frame is not None and runtime.find_text(
+                REDEEM_MODAL_TITLE_KEYWORDS, roi=REDEEM_MODAL_TITLE_ROI, frame=frame,
+            ) is not None:
+                modal_open = True
             else:
-                runtime.click(REDEEM_CLEAR_PT[0], REDEEM_CLEAR_PT[1], post_delay=0.25)
+                if runtime.click_text(REDEEM_GO_KEYWORDS, roi=REDEEM_GO_ROI, post_delay=0.65) is None:
+                    runtime.click(REDEEM_GO_FALLBACK[0], REDEEM_GO_FALLBACK[1], post_delay=0.65)
+                if runtime.wait_for_text(REDEEM_MODAL_TITLE_KEYWORDS, roi=REDEEM_MODAL_TITLE_ROI, timeout=3.5) is None:
+                    runtime.log(f"Gift code #{idx} ({code}) did not show an input field; skipping.")
+                    continue
+                modal_open = True
+        elif not runtime.click(*REDEEM_CLEAR_PT, post_delay=0.25):
+            break
 
-            pasted = False
-            if can_use_clipboard:
-                prior_clip = _get_clipboard_text()
-                pasted = _set_clipboard_text(code)
-                if pasted:
-                    borrowed_clip_prior = prior_clip
-                    borrowed_clip_code = code
-                    runtime.click(REDEEM_PASTE_PT[0], REDEEM_PASTE_PT[1], post_delay=0.4)
-                    _restore_borrowed_clipboard()
-            if not pasted:
-                runtime.click(REDEEM_INPUT_PT[0], REDEEM_INPUT_PT[1], post_delay=0.25)
-                runtime.input_text(code)
-                runtime.sleep(0.35)
+        if not runtime.click(*REDEEM_INPUT_PT, post_delay=0.25) or not runtime.input_text(code):
+            runtime.log(f"Gift code #{idx} ({code}) input failed; stopped submitting.")
+            break
+        runtime.sleep(0.35)
+        if not _wait_redeem_submit_ready(runtime, timeout=7.5):
+            runtime.log(f"Gift code #{idx} ({code}) submit button not ready; stopped submitting.")
+            break
+        if runtime.click_text(REDEEM_SUBMIT_LABELS, roi=REDEEM_SUBMIT_ROI, post_delay=0.6, exact=True) is None:
+            runtime.log(f"Gift code #{idx} ({code}) submit click failed; stopped submitting.")
+            break
+        submitted += 1
 
-            _wait_redeem_submit_ready(runtime, timeout=7.5)
-
-            if runtime.click_text(("兑换", "Redeem"), roi=REDEEM_SUBMIT_ROI, post_delay=0.6, exact=True) is None:
-                runtime.click(REDEEM_SUBMIT_FALLBACK[0], REDEEM_SUBMIT_FALLBACK[1], post_delay=0.6)
-
-            outcome_deadline = task_time.monotonic() + 4.5
-            resolved = False
-            while not runtime.stopped and task_time.monotonic() < outcome_deadline:
-                res_frame = _safe_capture(runtime)
-                if res_frame is None:
-                    break
-                if runtime.find_text(REDEEM_RESULT_TITLE_KEYWORDS, roi=(420, 180, 440, 340), frame=res_frame) is not None:
-                    body_hits = runtime.ocr(roi=REDEEM_RESULT_TEXT_ROI, frame=res_frame)
-                    msg_text = " ".join(h.text.strip() for h in body_hits if h.text.strip())
-                    low_msg = msg_text.casefold()
+        outcome_deadline = task_time.monotonic() + 4.5
+        resolved = False
+        while not runtime.stopped and task_time.monotonic() < outcome_deadline:
+            res_frame = _safe_capture(runtime)
+            if res_frame is None:
+                break
+            if runtime.find_text(REDEEM_RESULT_TITLE_KEYWORDS, roi=(420, 180, 440, 340), frame=res_frame) is not None:
+                body_hits = runtime.ocr(roi=REDEEM_RESULT_TEXT_ROI, frame=res_frame)
+                msg_text = " ".join(h.text.strip() for h in body_hits if h.text.strip())
+                low_msg = msg_text.casefold()
+                resolved = is_terminal_redeem_message(msg_text)
+                if resolved:
                     if any(kw.casefold() in low_msg for kw in REDEEM_SUCCESS_HINTS):
                         succeeded += 1
-                    if is_terminal_redeem_message(msg_text):
-                        mark_redeem_code_done(code)
-                    runtime.log(f"Gift code {code}: {msg_text or 'Submitted'}", detail=True)
-                    if runtime.click_text(CONFIRM_KEYWORDS, roi=REDEEM_CONFIRM_ROI, post_delay=0.65, exact=True) is None:
-                        runtime.click(REDEEM_CONFIRM_FALLBACK[0], REDEEM_CONFIRM_FALLBACK[1], post_delay=0.65)
-                    modal_open = False
-                    resolved = True
-                    break
+                    mark_redeem_code_done(code)
+                runtime.log(f"Gift code {code}: {msg_text or 'Submitted'}", detail=True)
+                if runtime.click_text(CONFIRM_KEYWORDS, roi=REDEEM_CONFIRM_ROI, post_delay=0.65, exact=True) is None:
+                    runtime.click(REDEEM_CONFIRM_FALLBACK[0], REDEEM_CONFIRM_FALLBACK[1], post_delay=0.65)
+                modal_open = False
+                break
 
-                if _has_redeem_inline_error(res_frame):
-                    err_hits = runtime.ocr(roi=REDEEM_INLINE_ERR_ROI, frame=res_frame)
-                    msg_text = " ".join(h.text.strip() for h in err_hits if h.text.strip())
-                    if is_terminal_redeem_message(msg_text):
-                        mark_redeem_code_done(code)
-                    runtime.log(f"Gift code {code}: {msg_text or 'inline prompt failed'}", detail=True)
-                    resolved = True
-                    break
+            if _has_redeem_inline_error(res_frame):
+                err_hits = runtime.ocr(roi=REDEEM_INLINE_ERR_ROI, frame=res_frame)
+                msg_text = " ".join(h.text.strip() for h in err_hits if h.text.strip())
+                resolved = is_terminal_redeem_message(msg_text)
+                if resolved:
+                    mark_redeem_code_done(code)
+                runtime.log(f"Gift code {code}: {msg_text or 'inline prompt failed'}", detail=True)
+                break
 
-                runtime.sleep(0.35)
+            runtime.sleep(0.35)
 
-            if not resolved:
-                runtime.log(f"Gift code {code}: no result prompt detected; continuing to next.", detail=True)
-    finally:
-        _restore_borrowed_clipboard()
+        if not resolved:
+            runtime.log(f"Gift code #{idx} ({code}) result was not confirmed; stopped submitting.")
+            break
 
     if modal_open:
         runtime.click(REDEEM_MODAL_CLOSE_PT[0], REDEEM_MODAL_CLOSE_PT[1], post_delay=0.5)
 
     returned = _finish_phone_subpage(runtime)
-    runtime.log(f"[Redeem Gift Codes] Done: submitted {len(codes)}, succeeded {succeeded} (claim rewards in Mailbox).")
-    return returned
+    runtime.log(f"[Redeem Gift Codes] Done: submitted {submitted}, succeeded {succeeded} (claim rewards in Mailbox).")
+    return returned and submitted == len(codes) and resolved
 
 
 # ==================== 独立日常任务类 ====================
@@ -1364,7 +1276,13 @@ class ClaimEncyclopediaTask(BasePPTask):
             runtime = PPRuntime(self, allow_background=True)
             try:
                 ok = run_claim_encyclopedia(runtime)
-                self.info_set("Status", "Completed" if ok else "Skipped")
+                claimed = int(self.info.get("Claimed", 0) or 0)
+                if not ok:
+                    self.info_set("Status", "Skipped")
+                elif claimed > 0:
+                    self.info_set("Status", f"Completed (claimed {claimed})")
+                else:
+                    self.info_set("Status", "Completed (nothing to claim)")
                 return ok
             finally:
                 runtime.release()
@@ -1406,12 +1324,14 @@ class RedeemCodesTask(BasePPTask):
             {
                 "Use Built-in Launch Gift Codes": True,
                 "Custom Gift Codes": "",
+                "Force Retry Redeemed Codes": False,
             }
         )
         self.config_description.update(
             {
                 "Use Built-in Launch Gift Codes": "Automatically tries the built-in launch gift codes (redeemed/invalid codes are recorded locally and skipped)",
                 "Custom Gift Codes": "Supports multiple gift codes separated by newlines, spaces, or commas",
+                "Force Retry Redeemed Codes": "Ignores the local redeemed record and resubmits entered codes (off by default; retries every run when enabled)",
             }
         )
         self.config_type["Custom Gift Codes"] = {"type": "text_edit"}
@@ -1419,10 +1339,16 @@ class RedeemCodesTask(BasePPTask):
     def run(self) -> bool:
         use_builtin = bool(self.config.get("Use Built-in Launch Gift Codes", True))
         custom_raw = str(self.config.get("Custom Gift Codes") or "")
+        force_retry = bool(self.config.get("Force Retry Redeemed Codes", False))
         with bind_task_clock(self):
             runtime = PPRuntime(self, allow_background=True)
             try:
-                ok = run_redeem_codes(runtime, use_builtin=use_builtin, custom_codes_raw=custom_raw)
+                ok = run_redeem_codes(
+                    runtime,
+                    use_builtin=use_builtin,
+                    custom_codes_raw=custom_raw,
+                    force_retry=force_retry,
+                )
                 self.info_set("Status", "Completed" if ok else "Skipped")
                 return ok
             finally:
