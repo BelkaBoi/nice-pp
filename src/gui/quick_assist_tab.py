@@ -68,7 +68,7 @@ class _KpiCard(QFrame):
     def __init__(self, title: str, accent_kind: str = "green", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._accent_kind = accent_kind
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumHeight(88)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 12, 14, 12)
